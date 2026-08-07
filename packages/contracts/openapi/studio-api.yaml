@@ -1,0 +1,420 @@
+openapi: 3.1.0
+info:
+  title: Web HD Map Studio API
+  version: "0.1.0-m0"
+  description: >
+    M0 阶段契约:会话与点云资产登记、分块 manifest 只读浏览、身份权限基线。
+    不包含 MapRevision / SemanticFeature / ValidationRun / MapPackage /
+    DeploymentJob —— 这些属于 M1 及以后里程碑,将在后续版本追加。
+
+servers:
+  - url: /api/v1
+
+paths:
+  /map-projects:
+    post:
+      operationId: createMapProject
+      summary: 创建园区项目(M0 仅供夹具/管理脚本调用)
+      security:
+        - bearerAuth: [SYSTEM_WORKER]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMapProjectRequest"
+      responses:
+        "201":
+          description: 项目已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapProject"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /map-projects/{projectId}/sessions:
+    post:
+      operationId: createMapSession
+      summary: 为项目创建地图会话(M0 仅供夹具/管理脚本调用)
+      security:
+        - bearerAuth: [SYSTEM_WORKER]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMapSessionRequest"
+      responses:
+        "201":
+          description: 会话已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapSession"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /map-sessions/{sessionId}:
+    get:
+      operationId: getMapSession
+      summary: 读取会话详情(项目、点云资产、状态)
+      security:
+        - bearerAuth:
+            [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: 会话详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapSession"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /map-sessions/{sessionId}/point-cloud/manifest:
+    get:
+      operationId: getPointCloudManifest
+      summary: 读取会话绑定点云资产的分块/LOD/轨迹清单(只读)
+      security:
+        - bearerAuth: [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: 分块 manifest
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChunkManifest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /gateway/assets:
+    post:
+      operationId: registerPointCloudAsset
+      summary: 机器人网关登记点云资产(哈希、坐标系、原点、采集时间)
+      security:
+        - bearerAuth: [ROBOT_GATEWAY, SYSTEM_WORKER]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterPointCloudAssetRequest"
+      responses:
+        "201":
+          description: 资产已登记
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PointCloudAsset"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: 请求参数或业务校验失败
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Unauthorized:
+      description: 缺少或无效的身份令牌
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Forbidden:
+      description: 角色无权限执行该操作
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+
+  schemas:
+    Role:
+      type: string
+      description: 蓝图 7.1 定义的角色权限矩阵
+      enum:
+        - MAP_EDITOR
+        - MAP_REVIEWER
+        - DEPLOYMENT_MANAGER
+        - ROBOT_GATEWAY
+        - SYSTEM_WORKER
+
+    SessionStatus:
+      type: string
+      description: 蓝图 2.2 定义的地图会话状态机(M0 只会产出 ASSET_INGESTED)
+      enum:
+        - ASSET_INGESTED
+        - EDITING
+        - VALIDATING
+        - READY_FOR_APPROVAL
+        - APPROVED
+        - DEPLOYING
+        - DELIVERED
+        - FAILED
+        - ROLLBACK_REQUESTED
+
+    ErrorCode:
+      type: string
+      enum:
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - PROJECT_NOT_FOUND
+        - SESSION_NOT_FOUND
+        - ASSET_NOT_FOUND
+        - ASSET_HASH_MISMATCH
+        - ASSET_COORDINATE_ORIGIN_MISSING
+        - ASSET_INCOMPLETE
+        - VALIDATION_ERROR
+        - INTERNAL_ERROR
+
+    ApiError:
+      type: object
+      required: [code, message, traceId]
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+        traceId:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+
+    CoordinateOrigin:
+      type: object
+      required: [srid, x, y, z]
+      properties:
+        srid:
+          type: integer
+        x:
+          type: number
+        y:
+          type: number
+        z:
+          type: number
+
+    CreateMapProjectRequest:
+      type: object
+      required: [siteId, robotModel, srid, origin]
+      properties:
+        siteId:
+          type: string
+        robotModel:
+          type: string
+        srid:
+          type: integer
+        origin:
+          $ref: "#/components/schemas/CoordinateOrigin"
+
+    MapProject:
+      allOf:
+        - $ref: "#/components/schemas/CreateMapProjectRequest"
+        - type: object
+          required: [id, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+              readOnly: true
+            createdAt:
+              type: string
+              format: date-time
+              readOnly: true
+
+    CreateMapSessionRequest:
+      type: object
+      properties:
+        createdBy:
+          type: string
+
+    MapSession:
+      type: object
+      required: [id, projectId, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        projectId:
+          type: string
+          format: uuid
+        pointCloudAssetId:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: "#/components/schemas/SessionStatus"
+        createdBy:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    RegisterPointCloudAssetRequest:
+      type: object
+      required: [sessionId, sha256, rawUri, srid, origin, capturedAt]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        sha256:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+        rawUri:
+          type: string
+        srid:
+          type: integer
+        origin:
+          $ref: "#/components/schemas/CoordinateOrigin"
+        capturedAt:
+          type: string
+          format: date-time
+
+    PointCloudAsset:
+      type: object
+      required: [id, sha256, rawUri, srid, origin, capturedAt, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        sha256:
+          type: string
+          readOnly: true
+          description: 上传后不可覆盖;重新建图只能新建资产版本
+        rawUri:
+          type: string
+          readOnly: true
+        manifestUri:
+          type: string
+          nullable: true
+          description: asset-worker 生成 manifest 后写入
+        srid:
+          type: integer
+        origin:
+          $ref: "#/components/schemas/CoordinateOrigin"
+        capturedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    ChunkDescriptor:
+      type: object
+      required: [chunkId, lod, boundingBox, pointCount, uri]
+      properties:
+        chunkId:
+          type: string
+        lod:
+          type: integer
+          minimum: 0
+        boundingBox:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            type: number
+          description: "[minX, minY, minZ, maxX, maxY, maxZ]"
+        pointCount:
+          type: integer
+        uri:
+          type: string
+          description: 短时预签名访问 URL
+
+    TrajectoryKeyframe:
+      type: object
+      required: [sequence, position, headingDeg, timestamp]
+      properties:
+        sequence:
+          type: integer
+        position:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+        headingDeg:
+          type: number
+        timestamp:
+          type: string
+          format: date-time
+
+    ChunkManifest:
+      type: object
+      required: [pointCloudAssetId, srid, origin, chunks, trajectory]
+      properties:
+        pointCloudAssetId:
+          type: string
+          format: uuid
+        srid:
+          type: integer
+        origin:
+          $ref: "#/components/schemas/CoordinateOrigin"
+        chunks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChunkDescriptor"
+        trajectory:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrajectoryKeyframe"
