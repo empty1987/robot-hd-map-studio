@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 实现 Flyway 管理的 PostGIS 表结构,以及 `studio-api` 的会话/资产/权限业务端点:JWT 鉴权基线、角色授权、审计中间件、`MapProject`/`MapSession` 创建与读取、`PointCloudAsset` 幂等登记。
+**Goal:** 实现 Flyway 管理的 PostGIS 表结构,以及 `studio-api` 的会话/资产/权限业务端点:JWT 鉴权基线、角色授权、`MapProject`/`MapSession` 创建与读取、`PointCloudAsset` 幂等登记。
 
 **Architecture:** Spring Boot 分层:`session` 包(项目/会话)、`asset` 包(点云资产登记)、`security` 包(JWT 过滤器 + 角色鉴权 + dev token 签发)、`common` 包(全局异常处理、TraceId 过滤器)。所有 REST DTO 直接复用 `M0-1` 生成的 `com.hdmapstudio.studioapi.contracts.*` 模型,不再手写。
 
@@ -16,6 +16,7 @@
 - 所有阻塞性业务判断(角色校验、资产完整性校验)必须在服务端,前端不参与决策 —— 本计划本身就是这条约束的服务端落地。
 - 每个请求必须携带 `traceId`(响应头 `X-Trace-Id` 与错误体 `traceId` 字段一致),对应蓝图 12.4 可观测性要求。
 - Dev token 签发端点仅在 `dev`/`test` Spring profile 下启用,生产 profile 下必须 404,并在代码注释中标注"TODO: 替换为真实 IdP/OAuth2 集成"。
+- 审计中间件(`AuditLoggingInterceptor`)推迟到 M1+ 与 `ValidationRun` 一并设计,本计划不实现;文件结构中保留占位注释。
 
 ---
 
@@ -33,7 +34,7 @@ services/studio-api/src/main/java/com/hdmapstudio/studioapi/
 │   ├── SecurityConfig.java
 │   └── DevTokenController.java
 ├── audit/
-│   └── AuditLoggingInterceptor.java
+│   └── (AuditLoggingInterceptor.java 推迟到 M1+,见完成后契约)
 ├── session/
 │   ├── MapProjectEntity.java
 │   ├── MapProjectRepository.java
@@ -622,9 +623,9 @@ public class JwtTestSupport {
 }
 ```
 
-- [ ] **Step 11: 写失败测试验证鉴权链路(RED)**
+- [ ] **Step 11: 写鉴权基线测试(直接 @Disabled 受保护端点用例)**
 
-创建 `services/studio-api/src/test/java/com/hdmapstudio/studioapi/security/SecurityBaselineTest.java`:
+创建 `services/studio-api/src/test/java/com/hdmapstudio/studioapi/security/SecurityBaselineTest.java`。受保护端点用例此时因 `SessionController` 尚未实现会返回 404 而非 401,先以 `@Disabled` 标记,Task 3 完成后移除注解并重新验证 —— 跳过徒劳的 RED 运行:
 
 ```java
 package com.hdmapstudio.studioapi.security;
@@ -634,6 +635,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.hdmapstudio.studioapi.support.PostgresTestContainerConfig;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -658,6 +660,7 @@ class SecurityBaselineTest {
     }
 
     @Test
+    @Disabled("等待 Task 3 的 SessionController")
     void protectedEndpointWithoutTokenReturns401() throws Exception {
         mockMvc.perform(get("/api/v1/map-sessions/11111111-1111-1111-1111-111111111111"))
                 .andExpect(status().isUnauthorized());
@@ -665,15 +668,10 @@ class SecurityBaselineTest {
 }
 ```
 
-Run(在 Step 1-10 完成前): `mvn -q -f services/studio-api/pom.xml test -Dtest=SecurityBaselineTest`
-Expected: FAIL(缺少依赖/类无法编译,或 `/api/v1/map-sessions/**` 尚未定义端点返回 404 而非预期的 401)。
-
-- [ ] **Step 12: 运行验证通过(GREEN)**
-
 Run: `mvn -q -f services/studio-api/pom.xml test -Dtest=SecurityBaselineTest`
-Expected: `healthEndpointIsPublicAndCarriesTraceId` PASS;`protectedEndpointWithoutTokenReturns401` 此时仍可能因为端点尚不存在而返回 404 —— 这是预期的中间态,Task 3 实现 `SessionController` 后该测试才应稳定 PASS。在此先允许该测试标记为 `@Disabled("等待 Task 3 的 SessionController")`,Task 3 完成后移除该注解并重新验证。
+Expected: `healthEndpointIsPublicAndCarriesTraceId` PASS;`protectedEndpointWithoutTokenReturns401` 被 `@Disabled` 跳过。Task 3 实现 `SessionController` 后移除 `@Disabled` 并重新验证该用例返回 401。
 
-- [ ] **Step 13: Commit**
+- [ ] **Step 12: Commit**
 
 ```bash
 git add services/studio-api/pom.xml services/studio-api/src/main/java/com/hdmapstudio/studioapi/security services/studio-api/src/main/java/com/hdmapstudio/studioapi/common services/studio-api/src/main/resources/application.yml services/studio-api/src/test/java/com/hdmapstudio/studioapi/support/JwtTestSupport.java services/studio-api/src/test/java/com/hdmapstudio/studioapi/security
@@ -868,10 +866,12 @@ public class SessionService {
                         ErrorCode.SESSION_NOT_FOUND, HttpStatus.NOT_FOUND, "会话不存在: " + sessionId));
     }
 
-    void bindPointCloudAsset(UUID sessionId, UUID assetId) {
+    public void bindPointCloudAsset(UUID sessionId, UUID assetId) {
         MapSessionEntity entity = getSessionEntityOrThrow(sessionId);
-        entity.setPointCloudAssetId(assetId);
-        sessionRepository.save(entity);
+        if (!assetId.equals(entity.getPointCloudAssetId())) {
+            entity.setPointCloudAssetId(assetId);
+            sessionRepository.save(entity);
+        }
     }
 
     private MapProject toApiModel(MapProjectEntity entity) {
@@ -1084,7 +1084,7 @@ git commit -m "feat(studio-api): 实现 SessionModule(项目创建/会话创建/
 - Create: `services/studio-api/src/test/java/com/hdmapstudio/studioapi/asset/AssetApiIntegrationTest.java`
 
 **Interfaces:**
-- Consumes: Task 3 的 `SessionService.getSessionEntityOrThrow`/`bindPointCloudAsset`(包内可见方法,`asset` 包需要 `session` 包把这两个方法可见性从包私有调整为 `public`,或改用同包内 `SessionRepository` 直接查询 —— 本任务选择后者:`AssetService` 直接注入 `MapSessionRepository` 校验/更新绑定,避免跨包访问包私有方法)
+- Consumes: Task 3 的 `SessionService.getSessionOrThrow(UUID)`(校验 `sessionId` 存在性)与 `SessionService.bindPointCloudAsset(UUID sessionId, UUID assetId)`(幂等绑定资产到会话)—— 两者均为 `public`(Task 3 已调整可见性)。`AssetService` 注入 `SessionService` 而非直接注入 `MapSessionRepository`,以保持会话状态变更的单入口。
 - Produces: `AssetService.registerAsset(RegisterPointCloudAssetRequest)`,返回 `PointCloudAsset` —— M0-3(asset-worker)生成 manifest 后通过未来的 M0-2 扩展端点(`PATCH manifestUri`,不在本计划范围)回写,本计划只负责首次登记。
 
 - [ ] **Step 1: 写 `PointCloudAssetEntity.java`**
@@ -1158,8 +1158,7 @@ import com.hdmapstudio.studioapi.contracts.CoordinateOrigin;
 import com.hdmapstudio.studioapi.contracts.ErrorCode;
 import com.hdmapstudio.studioapi.contracts.PointCloudAsset;
 import com.hdmapstudio.studioapi.contracts.RegisterPointCloudAssetRequest;
-import com.hdmapstudio.studioapi.session.MapSessionEntity;
-import com.hdmapstudio.studioapi.session.MapSessionRepository;
+import com.hdmapstudio.studioapi.session.SessionService;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -1170,21 +1169,19 @@ import org.springframework.stereotype.Service;
 public class AssetService {
 
     private final PointCloudAssetRepository assetRepository;
-    private final MapSessionRepository sessionRepository;
+    private final SessionService sessionService;
 
     public AssetService(
-            PointCloudAssetRepository assetRepository, MapSessionRepository sessionRepository) {
+            PointCloudAssetRepository assetRepository, SessionService sessionService) {
         this.assetRepository = assetRepository;
-        this.sessionRepository = sessionRepository;
+        this.sessionService = sessionService;
     }
 
     public PointCloudAsset registerAsset(RegisterPointCloudAssetRequest request) {
         validateCompleteness(request);
 
-        MapSessionEntity session = sessionRepository.findById(request.getSessionId())
-                .orElseThrow(() -> new ApiException(
-                        ErrorCode.SESSION_NOT_FOUND, HttpStatus.NOT_FOUND,
-                        "会话不存在: " + request.getSessionId()));
+        // 通过 SessionService 校验 sessionId 存在性(单入口,避免 AssetService 直接持有 MapSessionRepository)
+        sessionService.getSessionOrThrow(request.getSessionId());
 
         var existing = assetRepository.findBySha256(request.getSha256());
         if (existing.isPresent()) {
@@ -1194,7 +1191,8 @@ public class AssetService {
                         ErrorCode.ASSET_HASH_MISMATCH, HttpStatus.BAD_REQUEST,
                         "同一 sha256 已登记但坐标系/原点不一致: " + request.getSha256());
             }
-            bindSessionIfNeeded(session, found.getId());
+            // 幂等绑定:同 sha256 + 同坐标 → 返回同一 asset id,并把会话的 pointCloudAssetId 指向它
+            sessionService.bindPointCloudAsset(request.getSessionId(), found.getId());
             return toApiModel(found);
         }
 
@@ -1209,7 +1207,7 @@ public class AssetService {
         entity.setCreatedAt(Instant.now());
         PointCloudAssetEntity saved = assetRepository.save(entity);
 
-        bindSessionIfNeeded(session, saved.getId());
+        sessionService.bindPointCloudAsset(request.getSessionId(), saved.getId());
         return toApiModel(saved);
     }
 
@@ -1237,13 +1235,6 @@ public class AssetService {
                 && Objects.equals(existing.getOriginX(), request.getOrigin().getX())
                 && Objects.equals(existing.getOriginY(), request.getOrigin().getY())
                 && Objects.equals(existing.getOriginZ(), request.getOrigin().getZ());
-    }
-
-    private void bindSessionIfNeeded(MapSessionEntity session, UUID assetId) {
-        if (!assetId.equals(session.getPointCloudAssetId())) {
-            session.setPointCloudAssetId(assetId);
-            sessionRepository.save(session);
-        }
     }
 
     private PointCloudAsset toApiModel(PointCloudAssetEntity entity) {
@@ -1507,6 +1498,8 @@ RUN mvn -q -B package -DskipTests
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
+# 健康检查依赖 curl;eclipse-temurin:21-jre 基础镜像默认不含 wget/curl
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 COPY --from=build /workspace/services/studio-api/target/studio-api-*.jar app.jar
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]
@@ -1534,7 +1527,7 @@ ENTRYPOINT ["java", "-jar", "app.jar"]
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8080/actuator/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/actuator/health"]
       interval: 5s
       timeout: 5s
       retries: 10
