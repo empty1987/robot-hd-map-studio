@@ -20,3 +20,8 @@ spring:
   flyway:
     locations: classpath:db/migration
     baseline-on-migrate: true
+
+jwt:
+  # 本地开发/测试专用对称密钥;生产环境必须通过环境变量覆盖,且需替换为真实 IdP 集成(见 DevTokenController TODO)。
+  secret: ${JWT_SECRET:dev-only-secret-key-not-for-production-use-change-me-32bytes}
+  issuer: hdmap-studio-api
