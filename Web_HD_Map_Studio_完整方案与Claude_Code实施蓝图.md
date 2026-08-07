@@ -42,7 +42,7 @@ Web HD Map Studio 是运行在实施笔记本或边缘工控机大屏浏览器�
 | 点云职责 | 点云为只读、不可变事实资产 | 只允许新建点云版本；任何地图草稿必须绑定点云哈希、坐标系与原点。 |
 | 最终交付格式 | Lanelet2 `.osm` + 已签名地图包清单 | 浏览器编辑协议和 GeoJSON 只用于交互，不得成为发布事实标准。Lanelet2 提供自动驾驶地图数据结构与 OSM XML 读写能力。[2] |
 | 发布权 | 仅实施部署 APP / 交付审批端可发起 | Web 只能提交草稿、发起校验和查看构建结果，不能发布或回滚机器人地图。 |
-| ROS 边界 | 浏览器绝不直连 ROS 2 DDS | 机器人网关是唯一受控入口；地图平台只交换资产、构建请求和状态回执。 |
+| ROS 边界 | 浏览器绝不直连 ROS 计算图(项目使用 ROS 1，master/topics) | 机器人网关是唯一受控入口；地图平台只交换资产、构建请求和状态回执。 |
 | 协同策略 | MVP 单草稿独占锁 | 先保证版本可追溯和无冲突；CRDT、实时协同和分支合并留到后续版本。 |
 | 部署策略 | 园区边缘优先、可私有部署 | 首版可以在实施工作站或边缘工控机运行，降低现场对云和公网的依赖。 |
 
@@ -61,7 +61,7 @@ Web HD Map Studio 是运行在实施笔记本或边缘工控机大屏浏览器�
 | 核心用户 | 现场实施人员、交付负责人 | 地图工程师、算法支持、资深实施人员 | 系统服务 |
 | 核心对象 | 机器人、部署任务、地图会话、审批、发布工单 | 点云资产、语义对象、关系、草稿、问题 | 资产、版本、构建、安装、加载回执 |
 | 可写权限 | 作业状态、审批、发布、回滚请求 | 语义地图草稿、关系、修复说明 | 数据持久化、构建、签名、原子安装 |
-| 不可做的事 | 精细勾绘、对象拓扑编辑、Lanelet2 关系编辑 | 发布地图、回滚地图、操作 ROS 2 节点 | 绕过质量门禁或审批 |
+| 不可做的事 | 精细勾绘、对象拓扑编辑、Lanelet2 关系编辑 | 发布地图、回滚地图、操作 ROS 节点 | 绕过质量门禁或审批 |
 | 主要设备 | Android 横屏工业平板 | 鼠标键盘优先的大屏浏览器 | 工控机或机器人网关 |
 
 ### 2.2 端到端状态流
@@ -110,7 +110,7 @@ stateDiagram-v2
 | 点云资产 | Asset Service | PCD/LAS 原件上传、校验、分块、LOD 清单、预签名访问 | S3/MinIO、PDAL/转换 Worker、任务队列 |
 | 构建与校验 | Lanelet2 Builder Worker | 草稿冻结、Lanelet2 生成、解析、规则执行、地图包构建 | 容器化 C++/Python Worker，封装 Lanelet2；由 API 通过队列或 Job API 调用 |
 | 发布与回执 | Release Agent | 发布授权验证、原子安装、上一版本回滚、Autoware 加载确认 | 部署在边缘站/网关；mTLS 或签名校验 |
-| 机器人运行域 | 协议网关、LIO-SAM、Autoware | 上传事实资产、接收已批准地图包、返回健康状态 | 与平台采用 HTTP/gRPC/MQTT 等受控协议；不暴露 ROS 2 图 |
+| 机器人运行域 | 协议网关、LIO-SAM、Autoware | 上传事实资产、接收已批准地图包、返回健康状态 | 与平台采用 HTTP/gRPC/MQTT 等受控协议；不暴露 ROS(ROS 1)计算图 |
 
 ### 3.2 最小部署拓扑
 
@@ -600,7 +600,7 @@ Claude Code 必须先阅读这些文档，再开始生成代码。开发过程�
 你正在实现 Web HD Map Studio，服务于园区轮式保安机器人交付。
 
 先阅读 docs/Web_HD_Map_Studio_完整方案与Claude_Code实施蓝图.md 及所有链接的MVP规格文档。严格遵守以下约束：
-1. Web 是工作站浏览器中的专业地图生产工具；Android APP 负责审批、发布和回滚。Web 不得实现发布按钮、机器人控制或 ROS 2 DDS 连接。
+1. Web 是工作站浏览器中的专业地图生产工具；Android APP 负责审批、发布和回滚。Web 不得实现发布按钮、机器人控制或 ROS 连接(项目使用 ROS 1)。
 2. 编辑器必须是直接 3D 点云模式。不要创建 2D 栅格、俯视地图或二维编辑页面。正交相机仅是三维场景的一种相机参数。
 3. 点云是只读、不可变资产。所有草稿、对象、校验和地图包都必须绑定 pointCloudAssetId、哈希和坐标基准。
 4. 浏览器只提交幂等编辑操作和读取结果；服务端才是唯一生成 Lanelet2 `.osm`、运行质量校验和创建地图包的地方。
@@ -649,5 +649,3 @@ Claude Code 必须先阅读这些文档，再开始生成代码。开发过程�
 [2]: https://github.com/fzi-forschungszentrum-informatik/Lanelet2 "Lanelet2：自动驾驶高清地图处理框架"
 
 [3]: https://autowarefoundation.github.io/autoware-documentation/main/how-to-guides/integrating-autoware/creating-maps/creating-vector-map/ "Autoware：创建矢量地图指南"
-
-[4]: https://docs.ros.org/en/rolling/Developer-Tools/Introspection-and-analysis/Security/Introducing-ros2-security.html "ROS 2 安全通信概述"

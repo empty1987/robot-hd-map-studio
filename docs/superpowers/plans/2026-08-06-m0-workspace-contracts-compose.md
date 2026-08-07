@@ -14,7 +14,7 @@
 - TypeScript 使用严格模式(`strict: true`),禁止 `any` 逃逸到 contracts 导出类型。
 - 所有 API、错误码、领域枚举必须在 `packages/contracts/openapi/studio-api.yaml` 中定义一次,前后端通过代码生成消费,不允许手写重复类型定义(此约束贯穿全部 M0 计划)。
 - Java 21、Spring Boot 3.3.x、Maven(不使用 Gradle)。
-- 浏览器与机器人网关之间没有直接依赖;本计划不涉及 ROS 2、Lanelet2 或发布逻辑。
+- 浏览器与机器人网关之间没有直接依赖;本计划不涉及 ROS(项目使用 ROS 1)、Lanelet2 或发布逻辑。
 - 点云是只读不可变资产的原则从 contracts 的字段设计开始体现:`PointCloudAsset` 一旦创建, `sha256`/`rawUri` 字段在 schema 语义上标注为不可变(通过 OpenAPI `readOnly` 标记 + 注释,实际不可变约束由数据库层强制,属于 M0-2 计划)。
 
 ---
