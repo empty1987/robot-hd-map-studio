@@ -10,7 +10,8 @@
     "generate": "pnpm -r --if-present run generate",
     "typecheck": "pnpm -r --if-present run typecheck",
     "lint": "eslint . --max-warnings=0",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "bootstrap": "pnpm install && pnpm run generate && pnpm run typecheck && pnpm run lint"
   },
   "devDependencies": {
     "eslint": "^9.9.0",
