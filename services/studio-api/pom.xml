@@ -45,6 +45,25 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>jakarta.validation</groupId>
+      <artifactId>jakarta.validation-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-annotations</artifactId>
+    </dependency>
+    <!--
+      openapi-generator (spring 生成器) 生成的模型类无条件 import
+      org.openapitools.jackson.nullable.JsonNullable,即使字段未使用该类型;
+      缺少这个依赖会导致 target/generated-sources 编译失败(真实 mvn compile
+      报错验证到的结果),因此补充这个运行期必需依赖。
+    -->
+    <dependency>
+      <groupId>org.openapitools</groupId>
+      <artifactId>jackson-databind-nullable</artifactId>
+      <version>0.2.6</version>
+    </dependency>
   </dependencies>
 
   <build>
@@ -52,6 +71,47 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.openapitools</groupId>
+        <artifactId>openapi-generator-maven-plugin</artifactId>
+        <version>${openapi-generator.version}</version>
+        <executions>
+          <execution>
+            <id>generate-domain-models</id>
+            <phase>generate-sources</phase>
+            <goals>
+              <goal>generate</goal>
+            </goals>
+            <configuration>
+              <!--
+                注意:未用 ${project.basedir}(Windows 下含反斜杠),因为
+                openapi-generator 7.8.0 解析本仓库的 OpenAPI 3.1 契约时,
+                内部 $ref 解析会把该路径当字符串直接构造 java.net.URI,
+                反斜杠导致 URISyntaxException("Illegal character in
+                opaque part")而生成失败(mvn generate-sources 实测复现)。
+                ${project.baseUri} 是 Maven 自带的规范化 file: URI 属性
+                (全平台正斜杠),用它替代可稳定绕开这个 Windows 专属问题。
+              -->
+              <inputSpec>${project.baseUri}../../packages/contracts/openapi/studio-api.yaml</inputSpec>
+              <generatorName>spring</generatorName>
+              <generateApis>false</generateApis>
+              <generateApiTests>false</generateApiTests>
+              <generateApiDocumentation>false</generateApiDocumentation>
+              <generateModels>true</generateModels>
+              <generateModelTests>false</generateModelTests>
+              <generateModelDocumentation>false</generateModelDocumentation>
+              <generateSupportingFiles>false</generateSupportingFiles>
+              <modelPackage>com.hdmapstudio.studioapi.contracts</modelPackage>
+              <configOptions>
+                <useJakartaEe>true</useJakartaEe>
+                <useSpringBoot3>true</useSpringBoot3>
+                <serializableModel>true</serializableModel>
+                <dateLibrary>java8</dateLibrary>
+              </configOptions>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
