@@ -1,0 +1,53 @@
+flowchart TB
+  subgraph Clients[作业终端]
+    APP[Android 实施部署 APP<br/>会话、审批、发布、回滚]
+    WEB[工作站浏览器<br/>Web HD Map Studio]
+  end
+
+  subgraph Edge[园区边缘站 / 私有部署]
+    API[Studio API / BFF<br/>会话、权限、编辑锁、审计]
+    WS[事件网关<br/>WebSocket 状态推送]
+    PC[点云资产服务<br/>上传、哈希、分块、LOD 清单]
+    DB[(PostgreSQL + PostGIS<br/>项目、草稿、对象、关系、问题)]
+    OS[(对象存储<br/>PCD、点云分块、地图包)]
+    BUILDER[Lanelet2 Builder Worker<br/>草稿导出、编译、静态校验]
+    VALIDATOR[质量门禁 Worker<br/>几何、拓扑、业务、安全]
+    RELEASE[发布代理<br/>签名、原子安装、回滚]
+  end
+
+  subgraph Robot[机器人受控运行域]
+    GW[机器人协议网关<br/>资产登记、安装回执]
+    LIO[LIO-SAM<br/>点云、轨迹、坐标元数据]
+    AUTO[Autoware<br/>地图加载、运行健康]
+  end
+
+  APP -->|创建/查看地图会话| API
+  APP <-->|质量摘要、审批、回执| API
+  WEB -->|HTTPS: 草稿、对象、校验请求| API
+  WEB <-->|WSS: 保存、校验、构建状态| WS
+  WEB -->|分块点云、LOD清单| PC
+  API --> DB
+  API --> OS
+  PC --> OS
+  PC --> DB
+  API --> BUILDER
+  BUILDER --> VALIDATOR
+  BUILDER --> DB
+  BUILDER --> OS
+  VALIDATOR --> DB
+  API --> RELEASE
+  GW -->|PCD、轨迹、会话元数据| PC
+  RELEASE -->|仅已批准的地图包| GW
+  GW --> LIO
+  GW --> AUTO
+  AUTO -->|加载/健康回执| GW
+  GW -->|发布/回滚状态| API
+
+  classDef client fill:#0B1726,stroke:#3B82F6,color:#F8FAFC
+  classDef web fill:#102033,stroke:#14B8A6,color:#F8FAFC
+  classDef service fill:#FFFFFF,stroke:#64748B,color:#0F172A
+  classDef robot fill:#202B3B,stroke:#F59E0B,color:#F8FAFC
+  class APP client
+  class WEB web
+  class API,WS,PC,DB,OS,BUILDER,VALIDATOR,RELEASE service
+  class GW,LIO,AUTO robot
