@@ -72,6 +72,40 @@
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
       </plugin>
+      <!--
+        openapi-generator-maven-plugin 在 Windows 上直接用 ${project.basedir}
+        (反斜杠路径)会在内部 $ref 解析处抛 URISyntaxException,这里先用
+        build-helper-maven-plugin 的 regex-property 目标,在 generate-sources
+        之前把 basedir 里的反斜杠替换成正斜杠,生成一个新属性
+        contracts.openapi.spec.path 供下面的 openapi-generator 插件引用。
+        这是社区里针对该插件 Windows 反斜杠路径问题的标准解法;相比早前
+        试过的 ${project.baseUri}(把路径转成 file: URL 字符串)方案,
+        这种保留"本地文件路径"语义、只替换分隔符的做法能让
+        openapi-generator 正确保留 $ref 的具名 schema 身份 ——
+        CoordinateOrigin/SessionStatus 等顶层类型不会被按结构去重、
+        拆散成每个引用点各自的内联类型。
+      -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <version>3.6.0</version>
+        <executions>
+          <execution>
+            <id>normalize-contracts-spec-path</id>
+            <phase>initialize</phase>
+            <goals>
+              <goal>regex-property</goal>
+            </goals>
+            <configuration>
+              <name>contracts.openapi.spec.path</name>
+              <value>${project.basedir}/../../packages/contracts/openapi/studio-api.yaml</value>
+              <regex>\\</regex>
+              <replacement>/</replacement>
+              <failIfNoMatch>false</failIfNoMatch>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.openapitools</groupId>
         <artifactId>openapi-generator-maven-plugin</artifactId>
@@ -84,16 +118,7 @@
               <goal>generate</goal>
             </goals>
             <configuration>
-              <!--
-                注意:未用 ${project.basedir}(Windows 下含反斜杠),因为
-                openapi-generator 7.8.0 解析本仓库的 OpenAPI 3.1 契约时,
-                内部 $ref 解析会把该路径当字符串直接构造 java.net.URI,
-                反斜杠导致 URISyntaxException("Illegal character in
-                opaque part")而生成失败(mvn generate-sources 实测复现)。
-                ${project.baseUri} 是 Maven 自带的规范化 file: URI 属性
-                (全平台正斜杠),用它替代可稳定绕开这个 Windows 专属问题。
-              -->
-              <inputSpec>${project.baseUri}../../packages/contracts/openapi/studio-api.yaml</inputSpec>
+              <inputSpec>${contracts.openapi.spec.path}</inputSpec>
               <generatorName>spring</generatorName>
               <generateApis>false</generateApis>
               <generateApiTests>false</generateApiTests>

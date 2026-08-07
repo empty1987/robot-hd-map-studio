@@ -12,14 +12,11 @@ class GeneratedContractsSmokeTest {
         MapSession session = new MapSession();
         session.setId(java.util.UUID.randomUUID());
         session.setProjectId(java.util.UUID.randomUUID());
-        // 注意:openapi-generator 7.8.0 处理本仓库的 OpenAPI 3.1 契约时,
-        // 会把 $ref 到顶层 SessionStatus 枚举的属性内联为 MapSession 的
-        // 嵌套类型 MapSession.StatusEnum(顶层 SessionStatus.java 仍会生成,
-        // 但未被 MapSession 引用)。这是本机验证到的真实生成结果,
-        // 因此这里改用 MapSession.StatusEnum,而不是简报里假设的顶层 SessionStatus。
-        session.setStatus(MapSession.StatusEnum.ASSET_INGESTED);
+        // MapSession.status 字段类型就是顶层 SessionStatus 枚举
+        // (与 contracts schema 名一一对应,验证过 $ref 未被内联拆散)。
+        session.setStatus(SessionStatus.ASSET_INGESTED);
 
-        assertThat(session.getStatus()).isEqualTo(MapSession.StatusEnum.ASSET_INGESTED);
+        assertThat(session.getStatus()).isEqualTo(SessionStatus.ASSET_INGESTED);
         assertThat(session.getProjectId()).isNotNull();
     }
 
@@ -28,13 +25,13 @@ class GeneratedContractsSmokeTest {
         PointCloudAsset asset = new PointCloudAsset();
         asset.setSha256("a".repeat(64));
 
-        // 注意:同上原因,CoordinateOrigin 被 openapi-generator 按结构去重后
-        // 复用了首次出现处(CreateMapProjectRequest.origin)生成的类名
-        // CreateMapProjectRequestOrigin,PointCloudAsset/ChunkManifest 的
-        // origin 字段实际类型都是它,而不是简报假设的顶层 CoordinateOrigin。
-        // 字段语义(srid/x/y/z)与契约一致,故此处按真实签名调整调用方式,
-        // 断言意图(哈希长度、坐标系 srid 可回读)保持不变。
-        CreateMapProjectRequestOrigin origin = new CreateMapProjectRequestOrigin();
+        // CoordinateOrigin 是顶层共享类型,PointCloudAsset/ChunkManifest/
+        // MapProject 的 origin 字段都直接引用它(与 contracts schema 名
+        // 一一对应)。x/y/z 在契约里是不带 format 的 number,
+        // openapi-generator 默认映射为 BigDecimal,故用 BigDecimal.ZERO
+        // 而不是简报示例里的 double 字面量 0.0(mvn compile 报错验证得到
+        // 的真实字段签名),断言意图(哈希长度、坐标系 srid 可回读)不变。
+        CoordinateOrigin origin = new CoordinateOrigin();
         origin.setSrid(4547);
         origin.setX(BigDecimal.ZERO);
         origin.setY(BigDecimal.ZERO);
