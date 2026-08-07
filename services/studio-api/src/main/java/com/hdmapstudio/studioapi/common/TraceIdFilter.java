@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.UUID;
 import org.slf4j.MDC;
+import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -19,11 +20,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * 使下游日志、{@link GlobalExceptionHandler} 生成的 {@code ApiError.traceId}
  * 与客户端回执三方一致,形成端到端可追溯链路。
  *
- * <p>过滤器的 {@code @Order(1)} 确保它在鉴权、异常处理之前执行,
- * 即使请求被后续过滤器拒绝,MDC 也已被填充,异常响应能携带 traceId。
+ * <p>过滤器的 {@code @Order(Ordered.HIGHEST_PRECEDENCE)} 确保它在 Spring Security 的
+ * SecurityFilterChain(默认 order 为 -100)之前执行,
+ * 即使请求被后续过滤器拒绝(401/403),MDC 也已被填充,
+ * 异常响应能携带 traceId,满足 contracts ApiError 的 traceId 非空约束。
  */
 @Component
-@Order(1)
+@Order(Ordered.HIGHEST_PRECEDENCE)
 public class TraceIdFilter extends OncePerRequestFilter {
 
     public static final String TRACE_ID_HEADER = "X-Trace-Id";
