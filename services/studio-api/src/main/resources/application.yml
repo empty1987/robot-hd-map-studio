@@ -10,3 +10,13 @@ management:
 spring:
   application:
     name: studio-api
+  # M0 本地开发数据源:指向 infra/compose 中的 postgres 服务
+  # 容器内主机名为 postgres;本地开发为 localhost
+  # 环境变量缺省值与 infra/compose/.env.example 对齐
+  datasource:
+    url: jdbc:postgresql://localhost:5432/${DB_NAME:hdmap_studio}
+    username: ${DB_USER:hdmap}
+    password: ${DB_PASSWORD:hdmap_dev_password}
+  flyway:
+    locations: classpath:db/migration
+    baseline-on-migrate: true

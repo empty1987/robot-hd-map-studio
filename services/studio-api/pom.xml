@@ -20,6 +20,14 @@
   <properties>
     <java.version>21</java.version>
     <openapi-generator.version>7.8.0</openapi-generator.version>
+    <!-- 覆盖 Spring Boot 3.3.4 BOM 自带的 1.19.8:
+         Docker Desktop 4.73(Docker Engine 29.4.3)在 Windows npipe 上对
+         testcontainers 1.20.x 及更早版本返回 Status 400 + 空 info(响应带
+         com.docker.desktop.address=docker_cli 标签),即便 DOCKER_HOST 指向
+         dockerDesktopLinuxEngine 或不存在的管道也是同一空 stub——docker-java
+         3.4.x 未正确路由到 Docker Desktop 的 engine 管道。1.21.4 的发布说明
+         明确"使 1.21.x 适配近期 Docker Engine 变更",覆盖此场景。 -->
+    <testcontainers.version>1.21.4</testcontainers.version>
   </properties>
 
   <dependencies>
@@ -63,6 +71,35 @@
       <groupId>org.openapitools</groupId>
       <artifactId>jackson-databind-nullable</artifactId>
       <version>0.2.6</version>
+    </dependency>
+    <!-- M0 数据库迁移:Spring Data JDBC + Flyway + PostgreSQL 驱动 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-data-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-database-postgresql</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <!-- 测试:Testcontainers(postgis/postgis:16-3.4) + JUnit Jupiter 集成 -->
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
     </dependency>
   </dependencies>
 
