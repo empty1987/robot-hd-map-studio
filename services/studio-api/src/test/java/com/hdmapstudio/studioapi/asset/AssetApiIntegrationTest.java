@@ -158,4 +158,36 @@ class AssetApiIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ASSET_HASH_MISMATCH"));
     }
+
+    @Test
+    void registeringHighPrecisionOriginTwiceIsIdempotent() throws Exception {
+        String sessionId = createSessionFixture();
+        String sha256 = "e".repeat(64);
+        // 坐标超过 double 的 15-16 位有效数字,验证截断后幂等比较不误报冲突
+        // (回归防护:旧实现用 BigDecimal.valueOf(storedDouble).compareTo(originalBigDecimal),
+        //  对高精度输入返回非零,会把幂等重注册误报为 ASSET_HASH_MISMATCH)
+        String payload = """
+                {"sessionId":"%s","sha256":"%s","rawUri":"s3://raw/4.pcd","srid":4547,
+                 "origin":{"srid":4547,"x":1.12345678901234567890,"y":2.98765432109876543210,"z":3.11111111111111111111},
+                 "capturedAt":"2026-08-06T00:00:00Z"}
+                """.formatted(sessionId, sha256);
+
+        String firstResponse = mockMvc.perform(post("/api/v1/gateway/assets")
+                        .header("Authorization", "Bearer " + gatewayToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String firstId = objectMapper.readTree(firstResponse).get("id").asText();
+
+        String secondResponse = mockMvc.perform(post("/api/v1/gateway/assets")
+                        .header("Authorization", "Bearer " + gatewayToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String secondId = objectMapper.readTree(secondResponse).get("id").asText();
+
+        assertThat(secondId).isEqualTo(firstId);
+    }
 }

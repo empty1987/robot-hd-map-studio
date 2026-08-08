@@ -112,17 +112,19 @@ public class AssetService {
     /**
      * 比较已有资产与请求的坐标基准是否一致。
      *
-     * <p>实体 originX/Y/Z 是 double,请求 origin.x/y/z 是 BigDecimal。
-     * 用 {@link BigDecimal#compareTo} 比较而非 {@link java.util.Objects#equals},
-     * 因为 BigDecimal 的 equals 对 scale 敏感(new BigDecimal("1.0") 与
-     * new BigDecimal("1.00") 不 equals),而 compareTo 只比较数值。
+     * <p>实体 originX/Y/Z 是 double(写入时由 BigDecimal.doubleValue() 截断),
+     * 请求 origin.x/y/z 是 BigDecimal。直接比较 double:同一 BigDecimal 两次
+     * 调用 doubleValue() 的截断是确定性的,bit 级相等。这避免了
+     * BigDecimal.valueOf(storedDouble).compareTo(originalBigDecimal) 对高精度
+     * 输入(超过 15-16 位有效数字)返回非零、从而把幂等重注册误报为
+     * ASSET_HASH_MISMATCH 冲突的 bug。
      */
     private boolean coordinatesMatch(
             PointCloudAssetEntity existing, RegisterPointCloudAssetRequest request) {
         return existing.getSrid() == request.getSrid()
-                && BigDecimal.valueOf(existing.getOriginX()).compareTo(request.getOrigin().getX()) == 0
-                && BigDecimal.valueOf(existing.getOriginY()).compareTo(request.getOrigin().getY()) == 0
-                && BigDecimal.valueOf(existing.getOriginZ()).compareTo(request.getOrigin().getZ()) == 0;
+                && existing.getOriginX() == request.getOrigin().getX().doubleValue()
+                && existing.getOriginY() == request.getOrigin().getY().doubleValue()
+                && existing.getOriginZ() == request.getOrigin().getZ().doubleValue();
     }
 
     /** 实体 → contracts PointCloudAsset 模型。时间从 Instant 转 OffsetDateTime(UTC)。 */
