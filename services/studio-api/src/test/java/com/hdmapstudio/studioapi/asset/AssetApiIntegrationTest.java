@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hdmapstudio.studioapi.security.JwtService;
 import com.hdmapstudio.studioapi.support.JwtTestSupport;
 import com.hdmapstudio.studioapi.support.PostgresTestContainerConfig;
+import com.hdmapstudio.studioapi.support.SessionFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -44,24 +45,7 @@ class AssetApiIntegrationTest {
 
     /** 创建项目+会话作为资产登记的前置夹具,返回 sessionId。 */
     private String createSessionFixture() throws Exception {
-        String workerToken = JwtTestSupport.tokenFor(jwtService, "worker-1", "SYSTEM_WORKER");
-        String projectResponse = mockMvc.perform(post("/api/v1/map-projects")
-                        .header("Authorization", "Bearer " + workerToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"siteId":"park-a","robotModel":"security-rover-v1","srid":4547,
-                                 "origin":{"srid":4547,"x":0,"y":0,"z":0}}
-                                """))
-                .andReturn().getResponse().getContentAsString();
-        String projectId = objectMapper.readTree(projectResponse).get("id").asText();
-
-        String sessionResponse = mockMvc.perform(post(
-                        "/api/v1/map-projects/{projectId}/sessions", projectId)
-                        .header("Authorization", "Bearer " + workerToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
-                .andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(sessionResponse).get("id").asText();
+        return SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
     }
 
     /** ROBOT_GATEWAY 角色令牌(资产登记由网关侧发起)。 */

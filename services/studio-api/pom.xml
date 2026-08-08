@@ -123,6 +123,12 @@
       <version>0.12.6</version>
       <scope>runtime</scope>
     </dependency>
+    <!-- M0-3:MinIO 客户端,用于读取 manifest.json 与生成短时预签名 chunk URL -->
+    <dependency>
+      <groupId>io.minio</groupId>
+      <artifactId>minio</artifactId>
+      <version>8.5.12</version>
+    </dependency>
   </dependencies>
 
   <build>

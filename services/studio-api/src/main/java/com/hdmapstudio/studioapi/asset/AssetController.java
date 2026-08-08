@@ -2,10 +2,14 @@ package com.hdmapstudio.studioapi.asset;
 
 import com.hdmapstudio.studioapi.contracts.PointCloudAsset;
 import com.hdmapstudio.studioapi.contracts.RegisterPointCloudAssetRequest;
+import com.hdmapstudio.studioapi.contracts.UpdateAssetManifestRequest;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -41,5 +45,14 @@ public class AssetController {
         // createdAt 恒非空;幂等重复请求也返回 201,不区分创建/复用
         HttpStatus status = asset.getCreatedAt() != null ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(asset);
+    }
+
+    /** 写回 manifest 存储位置(asset-worker 调用,仅 SYSTEM_WORKER 角色可执行)。 */
+    @PatchMapping("/assets/{assetId}/manifest")
+    @PreAuthorize("hasRole('SYSTEM_WORKER')")
+    public PointCloudAsset updateManifest(
+            @PathVariable UUID assetId,
+            @Valid @RequestBody UpdateAssetManifestRequest request) {
+        return assetService.updateManifestUri(assetId, request.getManifestUri());
     }
 }

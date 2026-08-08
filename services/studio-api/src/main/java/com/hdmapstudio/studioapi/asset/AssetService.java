@@ -127,6 +127,29 @@ public class AssetService {
                 && existing.getOriginZ() == request.getOrigin().getZ().doubleValue();
     }
 
+    /**
+     * 写回点云资产的 manifest 存储位置(asset-worker 调用)。
+     *
+     * <p>不存在时抛 ASSET_NOT_FOUND;存在时覆盖写入 manifestUri 并保存。
+     *
+     * @param assetId 目标点云资产 ID
+     * @param manifestUri asset-worker 生成的 manifest.json 存储位置(如 s3://bucket/key)
+     * @return contracts PointCloudAsset 模型(含更新后的 manifestUri)
+     */
+    public PointCloudAsset updateManifestUri(UUID assetId, String manifestUri) {
+        PointCloudAssetEntity entity = findByIdOrThrow(assetId);
+        entity.setManifestUri(manifestUri);
+        return toApiModel(assetRepository.save(entity));
+    }
+
+    /** 按 ID 读取点云资产实体,不存在抛 ASSET_NOT_FOUND。 */
+    PointCloudAssetEntity findByIdOrThrow(UUID assetId) {
+        return assetRepository.findById(assetId)
+                .orElseThrow(() -> new ApiException(
+                        ErrorCode.ASSET_NOT_FOUND, HttpStatus.NOT_FOUND,
+                        "点云资产不存在: " + assetId));
+    }
+
     /** 实体 → contracts PointCloudAsset 模型。时间从 Instant 转 OffsetDateTime(UTC)。 */
     private PointCloudAsset toApiModel(PointCloudAssetEntity entity) {
         PointCloudAsset model = new PointCloudAsset();
