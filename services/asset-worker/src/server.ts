@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { pathToFileURL } from "node:url";
 
 export function buildServer() {
   const app = Fastify({ logger: true });
@@ -8,7 +9,7 @@ export function buildServer() {
   return app;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const app = buildServer();
   app.listen({ port: Number(process.env.PORT ?? 4000), host: "0.0.0.0" });
 }
