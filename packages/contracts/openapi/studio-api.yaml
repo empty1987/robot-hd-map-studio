@@ -107,6 +107,12 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: manifest 尚未生成(asset-worker 处理中)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
 
   /gateway/assets:
     post:
@@ -133,6 +139,35 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /gateway/assets/{assetId}/manifest:
+    patch:
+      operationId: updateAssetManifest
+      summary: asset-worker 回写分块 manifest 存储位置
+      security:
+        - bearerAuth: [SYSTEM_WORKER]
+      parameters:
+        - name: assetId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAssetManifestRequest"
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PointCloudAsset"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
 components:
   securitySchemes:
@@ -219,6 +254,7 @@ components:
         - ASSET_HASH_MISMATCH
         - ASSET_COORDINATE_ORIGIN_MISSING
         - ASSET_INCOMPLETE
+        - MANIFEST_NOT_READY
         - VALIDATION_ERROR
         - INTERNAL_ERROR
 
@@ -358,6 +394,13 @@ components:
           type: string
           format: date-time
           readOnly: true
+
+    UpdateAssetManifestRequest:
+      type: object
+      required: [manifestUri]
+      properties:
+        manifestUri:
+          type: string
 
     ChunkDescriptor:
       type: object
