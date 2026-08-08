@@ -9,8 +9,11 @@ import com.hdmapstudio.studioapi.storage.MinioConfig;
 import io.minio.GetObjectArgs;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
+import io.minio.errors.MinioException;
 import io.minio.http.Method;
+import java.io.IOException;
 import java.net.URI;
+import java.security.GeneralSecurityException;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -34,6 +37,11 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>把每个 chunk 的 uri 重写为短时预签名 URL(用公网可达的预签名客户端签名),
  *       浏览器凭此 URL 直接拉取点云分块,不经过 studio-api 转发。</li>
  * </ul>
+ *
+ * <p>MinIO/网络失败(对象不存在、连接不可达、凭证错误等)统一捕获并映射为
+ * {@link ErrorCode#INTERNAL_ERROR} + 500,保证响应体始终是契约里的 {@code ApiError}
+ * 形状(带 code/traceId),不会因为异常直接穿透到 Spring Boot 默认错误页而破坏
+ * 全仓库统一的错误处理约定与 traceId 可追溯性要求。
  */
 @RestController
 @RequestMapping("/api/v1/map-sessions")
@@ -67,7 +75,7 @@ public class ManifestController {
     @GetMapping("/{sessionId}/point-cloud/manifest")
     @PreAuthorize(
             "hasAnyRole('MAP_EDITOR','MAP_REVIEWER','DEPLOYMENT_MANAGER','SYSTEM_WORKER')")
-    public ChunkManifest getManifest(@PathVariable UUID sessionId) throws Exception {
+    public ChunkManifest getManifest(@PathVariable UUID sessionId) {
         var session = sessionRepository.findById(sessionId)
                 .orElseThrow(() -> new ApiException(
                         ErrorCode.SESSION_NOT_FOUND, HttpStatus.NOT_FOUND,
@@ -85,25 +93,34 @@ public class ManifestController {
         }
 
         String manifestKey = objectKeyFromUri(asset.getManifestUri());
-        byte[] manifestBytes;
-        try (var stream = internalMinioClient.getObject(
-                GetObjectArgs.builder().bucket(bucket).object(manifestKey).build())) {
-            manifestBytes = stream.readAllBytes();
-        }
-        ChunkManifest manifest = objectMapper.readValue(manifestBytes, ChunkManifest.class);
+        try {
+            byte[] manifestBytes;
+            try (var stream = internalMinioClient.getObject(
+                    GetObjectArgs.builder().bucket(bucket).object(manifestKey).build())) {
+                manifestBytes = stream.readAllBytes();
+            }
+            ChunkManifest manifest = objectMapper.readValue(manifestBytes, ChunkManifest.class);
 
-        for (var chunk : manifest.getChunks()) {
-            String chunkKey = objectKeyFromUri(chunk.getUri());
-            String presigned = presignMinioClient.getPresignedObjectUrl(
-                    GetPresignedObjectUrlArgs.builder()
-                            .method(Method.GET)
-                            .bucket(bucket)
-                            .object(chunkKey)
-                            .expiry(presignedTtlMinutes, TimeUnit.MINUTES)
-                            .build());
-            chunk.setUri(presigned);
+            for (var chunk : manifest.getChunks()) {
+                String chunkKey = objectKeyFromUri(chunk.getUri());
+                String presigned = presignMinioClient.getPresignedObjectUrl(
+                        GetPresignedObjectUrlArgs.builder()
+                                .method(Method.GET)
+                                .bucket(bucket)
+                                .object(chunkKey)
+                                .expiry(presignedTtlMinutes, TimeUnit.MINUTES)
+                                .build());
+                chunk.setUri(presigned);
+            }
+            return manifest;
+        } catch (MinioException | GeneralSecurityException | IOException e) {
+            // MinIO 不可达/对象缺失/凭证错误/manifest.json 解析失败等,统一映射为
+            // INTERNAL_ERROR + 500,避免异常直接穿透到 Spring Boot 默认错误页
+            // (那样响应体不是契约里的 ApiError 形状,没有 code/traceId)。
+            throw new ApiException(
+                    ErrorCode.INTERNAL_ERROR, HttpStatus.INTERNAL_SERVER_ERROR,
+                    "读取 manifest 或生成预签名 URL 失败: " + e.getMessage());
         }
-        return manifest;
     }
 
     /** 约定:asset-worker 写入的 URI 形如 s3://{bucket}/{key},这里只取 key 部分。 */
