@@ -28,13 +28,19 @@ M0-3 已完成 `asset-worker`(点云分块、manifest 写回)与 `studio-api` �
 但 Potree 历史上是一个独立看板应用,不是可嵌入 Three.js 场景的库,与蓝图"点云渲染、语义对象渲染和拾取服务必须统一在同一坐标系统"的硬性要求冲突。因此采用:
 
 - **Three.js** 作为场景/渲染基座(相机、场景图、轨迹折线、坐标轴、未来的语义对象都在这里)
-- **Potree 的八叉树加载/流式引擎**(计划阶段需先做一次 GitHub/npm 检索确认当前维护状态最好的可嵌入包,例如 `@pnext/three-loader` 或同类继任项目,不在设计阶段锁定具体包名/版本)包装成 Three.js 场景里的一个点云对象,只借用其加载/流式/LOD 调度能力,不使用其独立 UI
+- **`@pnext/three-loader`**(已在计划阶段核实:npm 上当前有人维护,`1.0.0`,零运行时依赖,peer dependency `three@~0.160.0`)提供的八叉树节点类,作为 Three.js 场景里的一个点云对象,只借用其相机视锥剔除/可见性调度能力,不使用其独立 UI
 
-### 2.2 后端格式适配:point-cloud-runtime 内的"伪八叉树"适配层
+### 2.2 后端格式适配:point-cloud-runtime 内存构建八叉树节点,不走文件解析层
 
-M0-3 的 `ChunkManifest` 是扁平的单 LOD chunk 列表(每个 chunk 一个裸 `Float32Array`,`lod: 0` 恒定),不是 Potree 期望的多级八叉树格式。`point-cloud-runtime` 内新增一个纯函数适配层,把 `ChunkManifest.chunks[]` 合成为"单层伪八叉树"视图:root 节点包围盒 = 所有 chunk 包围盒的并集,唯一一层子节点对应每个 chunk。
+M0-3 的 `ChunkManifest` 是扁平的单 LOD chunk 列表(每个 chunk 一个裸 `Float32Array`,`lod: 0` 恒定),不是 Potree 期望的多级八叉树格式。
 
-这样加载引擎的接口现在就能定下来,M1 的编辑工具(射线拾取、贴地落点)可以直接依赖 `point-cloud-runtime` 暴露的稳定接口。未来后端升级到真实多级八叉树(独立的性能里程碑,不在 M0-4 范围)时,只需替换适配层内部实现,不需要改动上层接口或已经建好的 M1 编辑工具。
+**计划阶段调研澄清(修正设计阶段的"轻量适配层"表述):** `@pnext/three-loader` 的公开入口 `Potree.loadPointCloud(url, getUrl, ...)` 是按 URL 加载 Potree 经典的 `cloud.js` 元数据文件 + 二进制 octree/hierarchy 文件,不接受内存对象。逆向这套二进制点位编码格式和 JSON schema 风险高、无一手可靠 fixture 可核对,不采用这条路径。
+
+改为:直接使用该库导出的公开类(`PointCloudOctreeGeometry`、`PointCloudOctreeGeometryNode`、`PointCloudOctree`,构造函数均为 public)在内存中手工搭建一棵**单层**八叉树对象——root 节点包围盒 = 所有 chunk 包围盒的并集,唯一一层子节点对应每个 chunk;每个子节点的 `.geometry` 直接赋值为我们自己从 chunk 的 `Float32Array`(经预签名 URL 拉取)构建的 `THREE.BufferGeometry`,并设置 `.loaded = true`、`.numPoints = chunk.pointCount`,从而完全跳过该库的文件解析/网络加载层。仍然调用 `Potree.updatePointClouds(pointClouds, camera, renderer)` 驱动相机视锥剔除与可见性调度。
+
+这个方法有一处未经证实的假设:`updatePointClouds` 遍历到已加载节点时是否会跳过重复触发加载。该假设作为实施计划的第一个验证任务(spike),不作为既定事实写入后续任务。
+
+这样加载引擎的接口现在就能定下来,M1 的编辑工具(射线拾取、贴地落点)可以直接依赖 `point-cloud-runtime` 暴露的稳定接口。未来后端升级到真实多级八叉树(独立的性能里程碑,不在 M0-4 范围)时,只需把"手工搭建全部节点"换成"按需 lazy load 真实子节点",不需要改动上层接口或已经建好的 M1 编辑工具。
 
 ### 2.3 状态管理:TanStack Query + Zustand
 
