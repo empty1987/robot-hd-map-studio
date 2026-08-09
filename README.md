@@ -39,16 +39,51 @@ curl -sf http://localhost:8080/actuator/health
 docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env down -v
 ```
 
-运行 studio-api 测试套件(含 Testcontainers 启动 PostGIS 容器):
+dev profile 下可通过 `POST /api/v1/dev/tokens` 签发测试 JWT 令牌(5 角色)。
+
+### M0-3:asset-worker(点云分块 + manifest 写回)
+
+新增 `asset-worker`(Node 20 / TypeScript / Fastify),与 `studio-api` 分进程,通过 HTTP 被显式触发(M0 阶段替代真实任务队列)。整栈(postgres + minio + studio-api + asset-worker)可一键启动:
+
+```bash
+# 1. 准备环境变量(首次)
+cp infra/compose/.env.example infra/compose/.env
+
+# 2. 构建并启动整栈
+docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env up -d --build
+
+# 3. 验证健康检查
+curl -sf http://localhost:8080/actuator/health   # studio-api → {"status":"UP"}
+curl -sf http://localhost:4000/health            # asset-worker → {"status":"UP"}
+
+# 4. 清理
+docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env down -v
+```
+
+本地开发(不经 Docker)可分别启动两个服务:
+
+```bash
+# studio-api(需要本机 postgres + minio,见上方 compose)
+mvn -f services/studio-api/pom.xml spring-boot:run
+
+# asset-worker
+pnpm --filter @hdmap/asset-worker run dev
+```
+
+运行测试套件:
 
 ```bash
 mvn -f services/studio-api/pom.xml test
-# 14 tests, 0 failures:
-#   AssetApiIntegrationTest(5) + GeneratedContractsSmokeTest(2) +
-#   FlywayMigrationTest(1) + SecurityBaselineTest(2) +
-#   SessionApiIntegrationTest(3) + StudioApiApplicationTests(1)
+# 17 tests, 0 failures:
+#   AssetApiIntegrationTest(5) + ManifestApiIntegrationTest(3) +
+#   GeneratedContractsSmokeTest(2) + FlywayMigrationTest(1) +
+#   SecurityBaselineTest(2) + SessionApiIntegrationTest(3) + StudioApiApplicationTests(1)
+
+pnpm --filter @hdmap/asset-worker run test
+# 9 tests, 0 failures:
+#   chunking(3) + pcdParser(2) + processAsset.integration(4,含真实 MinIO testcontainer)
 ```
 
-dev profile 下可通过 `POST /api/v1/dev/token` 签发测试 JWT 令牌(5 角色)。
+`asset-worker` 通过 `POST /internal/process-asset` 被触发(端口 4000,已发布到宿主机,供 M0-5 端到端夹具脚本调用):校验点云 sha256 与轨迹结构 → 网格分块(M0 单一 LOD)→ 分块与 manifest 写入 MinIO → `PATCH /api/v1/gateway/assets/{assetId}/manifest` 回写 `studio-api`。studio-api 侧 `GET /api/v1/map-sessions/{sessionId}/point-cloud/manifest` 返回带短时预签名 URL(TTL 15 分钟)的分块清单;manifest 未就绪时返回 `409 MANIFEST_NOT_READY`。
 
-> 完整应用(asset-worker、Web 前端、端到端夹具)将随 M0-3 至 M0-5 计划逐步接入,详见 `docs/superpowers/plans/` 与 `docs/implementation-status.md`。
+> Web 前端、端到端夹具将随 M0-4 至 M0-5 计划逐步接入,详见 `docs/superpowers/plans/` 与 `docs/implementation-status.md`。
