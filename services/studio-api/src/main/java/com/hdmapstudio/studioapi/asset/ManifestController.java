@@ -16,6 +16,8 @@ import java.net.URI;
 import java.security.GeneralSecurityException;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -46,6 +48,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/map-sessions")
 public class ManifestController {
+
+    private static final Logger log = LoggerFactory.getLogger(ManifestController.class);
 
     private final MapSessionRepository sessionRepository;
     private final PointCloudAssetRepository assetRepository;
@@ -92,8 +96,11 @@ public class ManifestController {
                     ErrorCode.MANIFEST_NOT_READY, HttpStatus.CONFLICT, "manifest 尚未生成");
         }
 
-        String manifestKey = objectKeyFromUri(asset.getManifestUri());
         try {
+            // objectKeyFromUri 对畸形 URI(如 getPath() 返回 null)会抛出
+            // IllegalArgumentException/NullPointerException,必须放在 try 内统一兜底,
+            // 否则会绕过下面的异常处理直接穿透为无 ApiError 形状的 500。
+            String manifestKey = objectKeyFromUri(asset.getManifestUri());
             byte[] manifestBytes;
             try (var stream = internalMinioClient.getObject(
                     GetObjectArgs.builder().bucket(bucket).object(manifestKey).build())) {
@@ -113,13 +120,17 @@ public class ManifestController {
                 chunk.setUri(presigned);
             }
             return manifest;
-        } catch (MinioException | GeneralSecurityException | IOException e) {
-            // MinIO 不可达/对象缺失/凭证错误/manifest.json 解析失败等,统一映射为
-            // INTERNAL_ERROR + 500,避免异常直接穿透到 Spring Boot 默认错误页
+        } catch (MinioException | GeneralSecurityException | IOException
+                | IllegalArgumentException | NullPointerException e) {
+            // MinIO 不可达/对象缺失/凭证错误/manifest.json 解析失败/manifestUri 畸形等,
+            // 统一映射为 INTERNAL_ERROR + 500,避免异常直接穿透到 Spring Boot 默认错误页
             // (那样响应体不是契约里的 ApiError 形状,没有 code/traceId)。
+            // 异常详情(bucket 名、object key、MinIO endpoint 等)只记录在服务端日志,
+            // 不透传给客户端,避免内部实现细节泄露。
+            log.error("读取 manifest 失败 sessionId={}", sessionId, e);
             throw new ApiException(
                     ErrorCode.INTERNAL_ERROR, HttpStatus.INTERNAL_SERVER_ERROR,
-                    "读取 manifest 或生成预签名 URL 失败: " + e.getMessage());
+                    "读取 manifest 失败");
         }
     }
 

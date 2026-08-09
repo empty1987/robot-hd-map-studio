@@ -2,7 +2,13 @@ import Fastify from "fastify";
 import { pathToFileURL } from "node:url";
 import { StorageClient } from "./storageClient.js";
 import { StudioApiClient } from "./studioApiClient.js";
-import { processAsset, Sha256MismatchError, type ProcessAssetRequest } from "./processAsset.js";
+import {
+  processAsset,
+  Sha256MismatchError,
+  InvalidAssetIdError,
+  InvalidTrajectoryError,
+  type ProcessAssetRequest,
+} from "./processAsset.js";
 
 export function buildServer() {
   const app = Fastify({ logger: true });
@@ -19,6 +25,9 @@ export function buildServer() {
 
   app.get("/health", async () => ({ status: "UP" }));
 
+  // TODO(M3): 此内部端点当前无鉴权,仅信任调用方传入的 assetId;后续应改为服务间
+  // mTLS/OAuth2 client-credentials 或迁移到消息队列消费者模式,与 studioApiClient.ts 的
+  // TODO(M3) 一致。
   app.post<{ Body: ProcessAssetRequest }>("/internal/process-asset", async (request, reply) => {
     try {
       const manifest = await processAsset(request.body, { storage, studioApi });
@@ -26,6 +35,12 @@ export function buildServer() {
     } catch (error) {
       if (error instanceof Sha256MismatchError) {
         return reply.status(400).send({ code: "ASSET_HASH_MISMATCH", message: error.message });
+      }
+      if (error instanceof InvalidAssetIdError) {
+        return reply.status(400).send({ code: "INVALID_ASSET_ID", message: error.message });
+      }
+      if (error instanceof InvalidTrajectoryError) {
+        return reply.status(400).send({ code: "INVALID_TRAJECTORY", message: error.message });
       }
       request.log.error(error);
       return reply.status(500).send({ code: "INTERNAL_ERROR", message: "processing failed" });
