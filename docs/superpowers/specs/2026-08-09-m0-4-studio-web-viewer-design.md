@@ -36,9 +36,14 @@ M0-3 的 `ChunkManifest` 是扁平的单 LOD chunk 列表(每个 chunk 一个裸
 
 **计划阶段调研澄清(修正设计阶段的"轻量适配层"表述):** `@pnext/three-loader` 的公开入口 `Potree.loadPointCloud(url, getUrl, ...)` 是按 URL 加载 Potree 经典的 `cloud.js` 元数据文件 + 二进制 octree/hierarchy 文件,不接受内存对象。逆向这套二进制点位编码格式和 JSON schema 风险高、无一手可靠 fixture 可核对,不采用这条路径。
 
-改为:直接使用该库导出的公开类(`PointCloudOctreeGeometry`、`PointCloudOctreeGeometryNode`、`PointCloudOctree`,构造函数均为 public)在内存中手工搭建一棵**单层**八叉树对象——root 节点包围盒 = 所有 chunk 包围盒的并集,唯一一层子节点对应每个 chunk;每个子节点的 `.geometry` 直接赋值为我们自己从 chunk 的 `Float32Array`(经预签名 URL 拉取)构建的 `THREE.BufferGeometry`,并设置 `.loaded = true`、`.numPoints = chunk.pointCount`,从而完全跳过该库的文件解析/网络加载层。仍然调用 `Potree.updatePointClouds(pointClouds, camera, renderer)` 驱动相机视锥剔除与可见性调度。
+改为:直接使用该库导出的公开类(`PointCloudOctreeGeometry`、`PointCloudOctreeGeometryNode`、`PointCloudOctree`)在内存中手工搭建一棵**单层**八叉树对象——root 节点包围盒 = 所有 chunk 包围盒的并集,唯一一层子节点对应每个 chunk;每个子节点的 `.geometry` 直接赋值为我们自己从 chunk 的 `Float32Array`(经预签名 URL 拉取)构建的 `THREE.BufferGeometry`,并设置 `.loaded = true`、`.numPoints = chunk.pointCount`,从而完全跳过该库的文件解析/网络加载层。仍然调用 `Potree.updatePointClouds(pointClouds, camera, renderer)` 驱动相机视锥剔除与可见性调度。
 
-这个方法有一处未经证实的假设:`updatePointClouds` 遍历到已加载节点时是否会跳过重复触发加载。该假设作为实施计划的第一个验证任务(spike),不作为既定事实写入后续任务。
+**实测验证(写计划前用临时脚本跑通,非静态猜测):**
+
+- `PointCloudOctreeGeometry` 构造函数要求一个 `loader: BinaryLoader` 参数,但 `BinaryLoader` 类本身**不在包的公开导出中**(仅类型声明文件 `.d.ts` 里能看到,运行时打包产物 `build/potree.js` 不导出它)。由于编译后的 JS 没有运行时类型检查,可以用一个鸭子类型占位对象(具备 `version`/`boundingBox`/`scale`/`xhrRequest`/`dispose()` 字段,`load()` 主动抛错以便捕获意外调用)代替真实 `BinaryLoader` 实例——实测 `PointCloudOctreeGeometry` 与 `PointCloudOctreeGeometryNode` 用这个占位对象能正常构造。
+- `PointCloudOctree` 的构造函数会触发材质初始化(生成渐变/分类查找纹理),内部要拿一个真实的 Canvas 2D 上下文——在 jsdom 环境下会失败(`getContext()` 返回 null,除非额外装 `canvas` 原生绑定包,这里不引入)。这部分只能用真实浏览器(Playwright)验证,jsdom/Vitest 验证不了。
+- 因此验证分两层:①`PointCloudOctreeGeometry`/`PointCloudOctreeGeometryNode` 的构造与"不触发网络请求"用 Vitest + jsdom 单元测试覆盖(快、进常规测试套件);②完整 `PointCloudOctree` 构造 + `updatePointClouds()` 是否真的跳过已加载节点、是否真的渲染出点,用 Playwright 真实浏览器验证,这是实施计划的第一个任务(spike),后续任务在其验证结论之上展开,不作为既定事实提前假设。
+- 额外观察:脚本环境下出现过 "Multiple instances of Three.js being imported" 警告,怀疑是脚本本身的模块解析问题;真实 pnpm workspace 里 `three` 只会被提升安装一份,但第一个 spike 任务里需要显式确认这条警告不会在 Vite 打包的应用里出现。
 
 这样加载引擎的接口现在就能定下来,M1 的编辑工具(射线拾取、贴地落点)可以直接依赖 `point-cloud-runtime` 暴露的稳定接口。未来后端升级到真实多级八叉树(独立的性能里程碑,不在 M0-4 范围)时,只需把"手工搭建全部节点"换成"按需 lazy load 真实子节点",不需要改动上层接口或已经建好的 M1 编辑工具。
 
