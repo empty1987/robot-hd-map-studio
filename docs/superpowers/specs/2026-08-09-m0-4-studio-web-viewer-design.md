@@ -50,13 +50,13 @@ M0-3 的 `ChunkManifest` 是扁平的单 LOD chunk 列表(每个 chunk 一个裸
 ### 2.3 状态管理:TanStack Query + Zustand
 
 - **TanStack Query**:管理服务端数据(`MapSession`、`ChunkManifest`)的拉取、缓存、`409 MANIFEST_NOT_READY` 场景下的轮询重试
-- **Zustand**:管理客户端状态(相机位姿、图层显隐、加载/渲染统计、鉴权 token)
+- **Zustand**:管理客户端状态(相机位姿、图层显隐、加载/渲染统计)——鉴权 token/sessionId 不放这里,见 2.4
 
 ### 2.4 会话引入:URL query param 携带 token
 
 M0 阶段没有真实登录或 APP 会话跳转机制,只有 dev/test profile 下的 `/api/v1/dev/tokens` 自签发端点。Web 应用通过 `/session/{sessionId}?token=...` 打开会话,`token` 由外部脚本(测试/演示夹具)预先调用 `/api/v1/dev/tokens` 生成。这模拟了未来 APP 深链接跳转到 Studio 会话的真实形态,后续替换为真实登录/深链接时无需推翻这个入口约定。
 
-`api-client` 只把 token 读入内存(Zustand store),**不写入 `localStorage`/`sessionStorage`**——虽然 `CLAUDE.md` 的"不得持久化"要求字面上针对的是编辑锁令牌(M0 尚无编辑锁),但同样的谨慎原则延伸适用于这里的会话令牌。
+`sessionId`/`token` 只存于内存,从解析出的 URL 一路作为 React props 往下传,**不写入 `localStorage`/`sessionStorage`**,也不为此单独引入 Zustand store——组件树只有两三层,props 透传比引入全局状态更简单,同样满足"不持久化"的约束。虽然 `CLAUDE.md` 的"不得持久化"要求字面上针对的是编辑锁令牌(M0 尚无编辑锁),但同样的谨慎原则延伸适用于这里的会话令牌。
 
 ## 3. 数据流
 
