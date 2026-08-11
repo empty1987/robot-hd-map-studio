@@ -26,6 +26,11 @@ jwt:
   secret: ${JWT_SECRET:dev-only-secret-key-not-for-production-use-change-me-32bytes}
   issuer: hdmap-studio-api
 
+# 跨域(M0-5 端到端联调发现并修复):studio-web dev server 与 studio-api
+# 是两个不同源,浏览器 fetch 需要服务端显式放行才不会被拦截。逗号分隔多个源。
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+
 minio:
   # 内部端点:studio-api 进程用它读取 manifest.json(容器间 DNS,如 docker-compose 内的 `minio`)。
   endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
