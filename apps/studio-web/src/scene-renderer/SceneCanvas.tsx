@@ -3,7 +3,8 @@ import { AxesHelper, PerspectiveCamera, Scene, WebGLRenderer } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Potree, type PointCloudOctree } from "@pnext/three-loader";
 import type { ChunkManifest } from "@hdmap/contracts";
-import { computeResetView } from "./cameraControls.js";
+import { computeResetView, computeTrajectoryFocusView } from "./cameraControls.js";
+import { buildTrajectoryLine, trajectoryPositions } from "./TrajectoryLine.js";
 import { loadPointCloudOctree } from "../point-cloud-runtime/loadPointCloudOctree.js";
 import { planOctree } from "../point-cloud-runtime/octreeAdapter.js";
 
@@ -11,14 +12,18 @@ interface SceneCanvasProps {
   manifest: ChunkManifest;
 }
 
+interface View {
+  position: { x: number; y: number; z: number };
+  target: { x: number; y: number; z: number };
+}
+
 /**
  * Three.js 场景/相机/渲染循环的挂载点。点云用 Task 7 的编排逻辑异步加载,
- * 每帧调用 potree.updatePointClouds() 驱动视锥剔除与可见性调度(单层八叉树下
- * 主要价值是相机外的 chunk 不进入渲染管线,而不是多级 LOD 切换)。
+ * 每帧调用 potree.updatePointClouds() 驱动视锥剔除与可见性调度。Home 复位到
+ * 点云整体包围盒视角,R 聚焦轨迹——都是相机参数切换,不修改任何对象坐标。
  *
- * 不写 Vitest 组件测试:依赖真实 WebGLRenderer,jsdom 没有 WebGL 上下文,
- * 与 PointCloudOctree 构造需要真实 Canvas 2D 上下文是同一类限制。渲染正确性
- * 由 Task 9 的手动冒烟验证与 Task 11 的 Playwright e2e 覆盖。
+ * 不写 Vitest 组件测试:依赖真实 WebGLRenderer,jsdom 没有 WebGL 上下文。
+ * 渲染正确性由 Task 9 的手动冒烟验证与 Task 11 的 Playwright e2e 覆盖。
  *
  * 安全:本组件不接收也不处理鉴权 token;manifest 中的 chunk.uri 是服务端签发的
  * 短时预签名 URL,由底层 chunkLoader 直接 fetch,不经过 React 状态或持久存储。
@@ -33,12 +38,14 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!container) {
       return;
     }
-    // 在闭包(handleResize/cleanup)中引用时,TypeScript 对 function 声明
-    // 的闭包收窄不稳定,这里用一个内部非空 const 持有引用,避免反复 null 检查。
+    // 在闭包(handleResize/applyView/handleKeyDown/cleanup)中引用时,TypeScript 对
+    // function 声明的闭包收窄不稳定,这里用一个内部非空 const 持有引用,避免反复
+    // null 检查导致的 TS18047。
     const el: HTMLDivElement = container;
 
     const scene = new Scene();
     scene.add(new AxesHelper(5));
+    scene.add(buildTrajectoryLine(manifest.trajectory));
 
     const camera = new PerspectiveCamera(
       60,
@@ -47,7 +54,6 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       100_000,
     );
 
-    // 用 manifest 的根包围盒计算初始复位视角,让相机一开始就对准点云。
     const { rootBoundingBox } = planOctree(manifest);
     const initialView = computeResetView(rootBoundingBox);
     camera.position.copy(initialView.position);
@@ -61,13 +67,31 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     controls.target.copy(initialView.target);
     controls.enableDamping = true;
 
+    function applyView(view: View) {
+      camera.position.set(view.position.x, view.position.y, view.position.z);
+      controls.target.set(view.target.x, view.target.y, view.target.z);
+      controls.update();
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Home") {
+        applyView(initialView);
+      } else if (event.key === "r" || event.key === "R") {
+        const trajectoryView = computeTrajectoryFocusView(
+          trajectoryPositions(manifest.trajectory),
+        );
+        if (trajectoryView) {
+          applyView(trajectoryView);
+        }
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+
     const potree = new Potree();
     let pointCloud: PointCloudOctree | null = null;
     let disposed = false;
     let frameId: number;
 
-    // 异步加载点云八叉树;加载完成前场景只有 AxesHelper,渲染循环已启动。
-    // 若组件在加载完成前卸载(disposed=true),丢弃结果不再挂到 scene 上。
     loadPointCloudOctree(manifest)
       .then((pco) => {
         if (disposed) {
@@ -77,8 +101,6 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         scene.add(pco);
       })
       .catch((error: unknown) => {
-        // loadPointCloudOctree 抛出的是底层错误(非 ApiClientError),
-        // 直接取 message 展示;不输出点云内容或令牌。
         setLoadError(error instanceof Error ? error.message : String(error));
       });
 
@@ -103,6 +125,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       disposed = true;
       cancelAnimationFrame(frameId);
       window.removeEventListener("resize", handleResize);
+      window.removeEventListener("keydown", handleKeyDown);
       controls.dispose();
       renderer.dispose();
       el.removeChild(renderer.domElement);
@@ -110,14 +133,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   }, [manifest]);
 
   return (
-    <div
-      ref={containerRef}
-      data-testid="scene-canvas"
-      style={{ width: "100%", height: "100%" }}
-    >
-      {loadError ? (
-        <div role="alert">点云加载失败:{loadError}</div>
-      ) : null}
+    <div ref={containerRef} data-testid="scene-canvas" style={{ width: "100%", height: "100%" }}>
+      {loadError ? <div role="alert">点云加载失败:{loadError}</div> : null}
     </div>
   );
 }
