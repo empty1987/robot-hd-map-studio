@@ -100,6 +100,28 @@ importers:
         specifier: ^5.5.4
         version: 5.9.3
 
+  scripts:
+    dependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.637.0
+        version: 3.1106.0
+      '@hdmap/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
+    devDependencies:
+      '@types/node':
+        specifier: ^20.16.5
+        version: 20.19.43
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.11
+      typescript:
+        specifier: ^5.5.4
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.10
+        version: 4.1.10(@types/node@20.19.43)(jsdom@30.0.1)(vite@8.2.1(@types/node@20.19.43)(esbuild@0.28.1)(tsx@4.23.11)(yaml@2.9.0))
+
   services/asset-worker:
     dependencies:
       '@aws-sdk/client-s3':
