@@ -107,6 +107,17 @@ function buildLeafGeometry(positions: Float32Array): BufferGeometry {
   return geometry;
 }
 
+/**
+ * 构造鸭子类型的 BinaryLoader 占位对象。
+ *
+ * 注意字段形状不完全匹配:真实 BinaryLoader.version 是 Version 类实例(带
+ * equalOrHigher() 方法),这里只填了裸字符串。当前调用路径(构造 +
+ * updatePointClouds + render)不会读取 version.equalOrHigher()——该方法只出现在
+ * node.load()/getUrl()/hierarchy 解析路径上,而这些路径都因所有节点已标记
+ * loaded=true 被 canLoad() 短路。但由于占位对象通过 as unknown 断言传入,
+ * TypeScript 编译期拦截不到形状不符;后续若有调用方触发了任何 hierarchy/加载
+ * 相关代码路径,会在运行时抛 "equalOrHigher is not a function"。
+ */
 function createLoaderStub(boundingBox: Box3): LoaderStub {
   return {
     version: "1.8",
