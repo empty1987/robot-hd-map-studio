@@ -45,6 +45,9 @@ importers:
         specifier: ^5.0.14
         version: 5.0.14(@types/react@19.2.18)(react@19.2.8)
     devDependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.637.0
+        version: 3.1106.0
       '@playwright/test':
         specifier: ^1.62.1
         version: 1.62.1
