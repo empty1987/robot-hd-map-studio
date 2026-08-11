@@ -1,0 +1,42 @@
+[
+  {
+    "sequence": 0,
+    "position": [
+      1,
+      1,
+      1
+    ],
+    "headingDeg": 0,
+    "timestamp": "2026-08-10T00:00:00Z"
+  },
+  {
+    "sequence": 1,
+    "position": [
+      10,
+      1,
+      1
+    ],
+    "headingDeg": 90,
+    "timestamp": "2026-08-10T00:00:05Z"
+  },
+  {
+    "sequence": 2,
+    "position": [
+      10,
+      10,
+      1
+    ],
+    "headingDeg": 180,
+    "timestamp": "2026-08-10T00:00:10Z"
+  },
+  {
+    "sequence": 3,
+    "position": [
+      1,
+      10,
+      1
+    ],
+    "headingDeg": 270,
+    "timestamp": "2026-08-10T00:00:15Z"
+  }
+]

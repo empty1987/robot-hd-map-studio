@@ -35,3 +35,9 @@ Thumbs.db
 .codegraph/*.db
 .codegraph/*.db-shm
 .codegraph/*.db-wal
+
+# Playwright 测试产物
+apps/*/test-results/
+apps/*/playwright-report/
+apps/*/blob-report/
+apps/*/playwright/.cache/
