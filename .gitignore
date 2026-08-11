@@ -31,10 +31,14 @@ infra/compose/volumes/
 .DS_Store
 Thumbs.db
 
-# CodeGraph(本地索引缓存,已有 .codegraph/.gitignore 但根层再兜底)
-.codegraph/*.db
-.codegraph/*.db-shm
-.codegraph/*.db-wal
+# CodeGraph(本地索引缓存与配置,整目录不进版本库)
+.codegraph/
+
+# Claude Code 本地会话配置(个人环境相关,不进版本库)
+.claude/
+
+# 本地 agent 指令文件(个人环境相关,不进版本库)
+AGENTS.md
 
 # Playwright 测试产物
 apps/*/test-results/
