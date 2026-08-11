@@ -29,6 +29,7 @@ export function SessionShell({ sessionId, token, children }: SessionShellProps) 
     );
   }
 
+  // 理论不可达：useQuery 成功时总是返回 data。此分支仅为 TypeScript 类型收窄之用。
   if (!data) {
     return <div role="alert">会话数据为空</div>;
   }

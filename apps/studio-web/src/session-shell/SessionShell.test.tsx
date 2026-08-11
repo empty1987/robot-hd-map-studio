@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionShell } from "./SessionShell.js";
 
@@ -11,6 +11,7 @@ function renderWithQueryClient(ui: ReactElement) {
 
 describe("SessionShell", () => {
   afterEach(() => {
+    cleanup();
     vi.unstubAllGlobals();
   });
 
@@ -47,6 +48,44 @@ describe("SessionShell", () => {
 
     await waitFor(() => expect(screen.getByTestId("session-error")).toBeInTheDocument());
     expect(screen.getByTestId("session-error")).toHaveTextContent("无权限访问");
+    expect(screen.queryByText("子内容")).not.toBeInTheDocument();
+  });
+
+  it("renders blocked error state on 401 without rendering children", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: "UNAUTHORIZED", message: "令牌无效", traceId: "t1" }), {
+          status: 401,
+        }),
+      ),
+    );
+
+    renderWithQueryClient(
+      <SessionShell sessionId="s1" token="tok">
+        {() => <div>子内容</div>}
+      </SessionShell>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("session-error")).toBeInTheDocument());
+    expect(screen.getByTestId("session-error")).toHaveTextContent("登录状态无效");
+    expect(screen.queryByText("子内容")).not.toBeInTheDocument();
+  });
+
+  it("renders blocked error state on network error without rendering children", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("Network error")),
+    );
+
+    renderWithQueryClient(
+      <SessionShell sessionId="s1" token="tok">
+        {() => <div>子内容</div>}
+      </SessionShell>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("session-error")).toBeInTheDocument());
+    expect(screen.getByTestId("session-error")).toHaveTextContent("网络连接失败");
     expect(screen.queryByText("子内容")).not.toBeInTheDocument();
   });
 

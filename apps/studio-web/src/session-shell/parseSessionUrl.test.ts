@@ -14,4 +14,16 @@ describe("parseSessionUrl", () => {
   it("returns null when token query param is missing", () => {
     expect(parseSessionUrl({ pathname: "/session/abc-123", search: "" })).toBeNull();
   });
+
+  it("returns null when sessionId is empty (/session/)", () => {
+    expect(parseSessionUrl({ pathname: "/session/", search: "?token=jwt-xyz" })).toBeNull();
+  });
+
+  it("returns null when path has extra segments (/session/abc/extra)", () => {
+    expect(parseSessionUrl({ pathname: "/session/abc/extra", search: "?token=jwt-xyz" })).toBeNull();
+  });
+
+  it("returns null when token value is empty (token=)", () => {
+    expect(parseSessionUrl({ pathname: "/session/abc-123", search: "?token=" })).toBeNull();
+  });
 });
