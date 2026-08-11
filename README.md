@@ -86,4 +86,47 @@ pnpm --filter @hdmap/asset-worker run test
 
 `asset-worker` 通过 `POST /internal/process-asset` 被触发(端口 4000,已发布到宿主机,供 M0-5 端到端夹具脚本调用):校验点云 sha256 与轨迹结构 → 网格分块(M0 单一 LOD)→ 分块与 manifest 写入 MinIO → `PATCH /api/v1/gateway/assets/{assetId}/manifest` 回写 `studio-api`。studio-api 侧 `GET /api/v1/map-sessions/{sessionId}/point-cloud/manifest` 返回带短时预签名 URL(TTL 15 分钟)的分块清单;manifest 未就绪时返回 `409 MANIFEST_NOT_READY`。
 
-> Web 前端、端到端夹具将随 M0-4 至 M0-5 计划逐步接入,详见 `docs/superpowers/plans/` 与 `docs/implementation-status.md`。
+### M0-4:Web 前端只读 3D 点云/轨迹浏览器(`apps/studio-web`)
+
+新增 React 19 + TypeScript + Vite 前端,通过 Potree 内存八叉树 + Three.js 渲染 M0-3 产出的分块点云与轨迹。M0 阶段为只读浏览,不含编辑工具。
+
+```bash
+# 1. 安装依赖(若首次)
+pnpm install
+
+# 2. 启动后端整栈(postgres + minio + studio-api + asset-worker)
+cp infra/compose/.env.example infra/compose/.env
+docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env up -d --build
+
+# 3. 启动前端 dev server(Vite,默认 5173 端口)
+pnpm --filter studio-web run dev
+
+# 4. 浏览器访问会话入口
+#    http://localhost:5173/session/{sessionId}?token={jwt}
+#    token 由 dev profile 下 POST /api/v1/dev/tokens 签发
+```
+
+运行测试套件:
+
+```bash
+# Vitest 单元/集成测试
+pnpm --filter studio-web run test
+# 49 tests, 0 failures:
+#   api-client(错误映射/describeApiError) + session-shell(URL 解析/会话门控) +
+#   useManifest(退避轮询) + useChunkLoader(退避重试) +
+#   PointCloudLoader(端到端编排) + 状态 store
+
+# TypeScript 严格模式类型检查
+pnpm --filter studio-web run typecheck
+
+# ESLint
+pnpm --filter studio-web run lint
+
+# Playwright e2e(需后端整栈运行 + fixture 已注册)
+pnpm --filter studio-web run e2e
+# 3 tests: potree-spike + session-load-error + chunk-loading-progress
+```
+
+会话入口 URL 约定: `/session/{sessionId}?token={jwt}`。鉴权 token 仅通过 React props 传递,不写入浏览器持久存储。manifest 未就绪(409 `MANIFEST_NOT_READY`)时前端指数退避轮询,不接 WebSocket。点云渲染通过内存构建 Potree 八叉树(绕开 `Potree.loadPointCloud()` 文件加载路径)。
+
+> 端到端夹具与全栈真实链路验证将随 M0-5 计划接入,详见 `docs/superpowers/plans/` 与 `docs/implementation-status.md`。

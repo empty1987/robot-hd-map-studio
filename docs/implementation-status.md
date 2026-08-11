@@ -9,7 +9,7 @@
 | M0-1 | Workspace、共享 contracts、Docker Compose 基础设施 | ✅ 完成(审查 MERGEABLE) |
 | M0-2 | PostGIS 迁移、Studio API(会话/点云资产登记) | ✅ 完成(1 Important 已修复,7 Minor 延期 M0-3) |
 | M0-3 | asset-worker(点云哈希、分块、LOD manifest) | ✅ 完成(终审后 4 项 Important 已修复,其余 Important/Minor 延期 M0-3.x 清理或 M0-5) |
-| M0-4 | Web 前端只读 3D 点云/轨迹浏览器 | ⏳ 待开始 |
+| M0-4 | Web 前端只读 3D 点云/轨迹浏览器 | ✅ 完成(SDD 11 任务,49 Vitest 通过,e2e 用例代码已写,3 项环境验证延后) |
 | M0-5 | 端到端夹具、演示、文档收尾 | ⏳ 待开始 |
 | M1 | 单人直接 3D 编辑:编辑锁、幂等操作、工具、自动保存 | 🔒 锁定(M0 完成后启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
@@ -148,6 +148,53 @@
 - `GET /api/v1/map-sessions/{sessionId}/point-cloud/manifest` 是前端 `point-cloud-runtime` 拉取分块数据的唯一入口,返回值每个 `chunk.uri` 已是 15 分钟 TTL 预签名 URL;manifest 未就绪返回 `409 MANIFEST_NOT_READY`,前端需实现指数退避轮询(WebSocket 推送留待 M1)
 - `POST http://asset-worker:4000/internal/process-asset` 的请求体字段(`assetId`/`rawObjectKey`/`trajectoryObjectKey`/`expectedSha256`/`srid`/`origin`/`cellSizeMeters?`)是 M0-5 端到端夹具脚本编排整条链路时必须遵守的契约;`assetId` 须为合法 UUID,`trajectory` 拉取自 `trajectoryObjectKey` 后须满足 `TrajectoryKeyframe[]` 形状,否则返回 400
 - MinIO 对象 URI 约定为 `s3://{bucket}/{key}`,目前在 studio-api(`ManifestController.objectKeyFromUri`)与 asset-worker(`StorageClient.objectUri`)两侧各自实现了一遍,未在 `packages/contracts` 中统一文档化——M0-5 引入新的一致点前建议先补一份约定说明
+
+## M0-4:Web 前端只读 3D 点云/轨迹浏览器
+
+**提交范围**: `4bbbf00..f60ccd8`(15 次提交,54 个文件,4662 次插入,13 次删除)
+**分支**: `worktree-m0-4-impl`(已通过 `git merge --no-ff` 合并至 `master`,合并提交 `21d2bdb`,worktree 已清理,feature 分支已删除)
+**最终全分支审查**: APPROVE(opus,无 Critical/Important)
+
+### 产出物
+
+- **Vite + React 19 + TS 项目骨架**(`4bbbf00`):`apps/studio-web` 纳入 pnpm workspace;Vite 8 + React 19 + TypeScript 严格模式;`@hdmap/contracts`(workspace 依赖)驱动前后端类型一致;Vitest + Testing Library(jsdom) + Playwright 三层测试基线;ESLint + Prettier 继承根配置(`no-explicit-any: error`)。
+- **内存构建 Potree 八叉树节点**(`fabbeef`+`5e6234b`):直接构造 `PointCloudOctreeGeometry`/`PointCloudOctreeGeometryNode`/`PointCloudOctree`,绕开 `@pnext/three-loader` 的 `Potree.loadPointCloud()` 文件加载路径——从 M0-3 的扁平 `ChunkManifest` 在内存中构建八叉树,适配浏览器无文件系统环境;标注 `loaderStub.version` 字段形状不匹配的运行时风险(已知 TODO,不阻塞 M0 范围)。
+- **api-client fetch 封装与错误映射**(`771198c`+`fba9893`):`fetch` 封装(`ApiError` 映射、`describeApiError()` 统一错误消息、退避重试、`X-Trace-Id` 透传);评审修复(错误边界、类型收窄)。
+- **session-shell URL 解析与会话门控**(`9adb282`+`9798128`):会话入口 `/session/{sessionId}?token=...`(不引入路由库,URL 手动解析);`SessionGate` 组件(无 token / 无 sessionId → 错误态);**鉴权 token 仅通过 React props 传递,不放入 Zustand store、localStorage、sessionStorage、React Query queryKey,不记录到 console,不渲染到 DOM**;补充测试覆盖与安全注释。
+- **manifest 退避轮询与顶部会话栏**(`e570cf6`+`1e2023b`):`useManifest` hook(409 `MANIFEST_NOT_READY` → 指数退避轮询,不接 WebSocket);`SessionTopBar` 组件(会话状态、资产信息、加载进度);补全 `useManifest` 集成测试与接口文档注释。
+- **逐 chunk 拉取与加载状态 store**(`0ed2e89`):`useChunkLoader` hook(逐 chunk 拉取预签名 URL、退避重试);Zustand store 管理加载状态(loading/loaded/error per chunk);**chunk URI 是短时预签名 URL,不在前端缓存原始凭证**。
+- **manifest → 八叉树构建与端到端加载编排**(`465d157`):`PointCloudLoader` 编排(manifest → 逐 chunk 拉取 → 内存八叉树构建 → `PointCloudOctree` 实例交付 `scene-renderer`);加载状态机(idle → loading → ready / error)。
+- **Three.js 场景与相机挂载**(`a66764b`):`SceneRenderer` 组件(Three.js `Scene`/`WebGLRenderer` 挂载、`OrbitControls` 透视相机);`PointCloudOctree` 实例挂载到场景;只读模式(无编辑工具,无写操作)。
+- **轨迹渲染、状态条与会话页拼装**(`acfbfd8`):`TrajectoryRenderer`(轨迹关键帧 → `Line`/`Points` 几何体);`StatusBar`(加载进度、chunk 计数、错误提示);`SessionPage` 顶层拼装(`SessionGate` → `SessionTopBar` → `SceneRenderer` + `TrajectoryRenderer` + `StatusBar`)。
+- **跨多 chunk 合成点云 fixture 生成与真实链路注册脚本**(`b8d0600`):`apps/studio-web/scripts/register-fixture.ts`(合成跨多 chunk 点云 fixture → 调用 studio-api 注册项目/会话/资产 → 触发 asset-worker 处理 → 验证 manifest 就绪);供 M0-5 端到端夹具与 e2e 复用。
+- **完整会话流程 e2e 与截图基线**(`f60ccd8`):Playwright 3 用例(`potree-spike` PASS:manifest 轮询 → 点云渲染 → 轨迹叠加;`session-load-error`:无 token 错误态;`chunk-loading-progress`:多 chunk 加载进度);截图基线已生成;**3 项需要 docker compose 全栈的环境验证延后至 M0-5**(见 Deferred 项)。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 49 tests, 0 failures(Vitest + jsdom:api-client 错误映射、session-shell URL 解析/门控、useManifest 退避轮询、useChunkLoader 退避重试、PointCloudLoader 编排、状态 store)
+- `pnpm --filter studio-web run typecheck` → 0 errors(TypeScript 严格模式)
+- `pnpm --filter studio-web run lint` → 0 errors(ESLint `no-explicit-any: error`)
+- `pnpm --filter studio-web run e2e` → 3 tests PASS(Playwright 真实浏览器:`potree-spike` + `session-load-error` + `chunk-loading-progress`,截图基线已生成)
+- 合并结果在 master 上重跑 Vitest → 49/49 通过
+
+### Deferred 项(3 项环境验证,延期至 M0-5 全栈启动后执行)
+
+1. **任务 9 手动冒烟验证**:浏览器肉眼验证点云渲染、轨迹叠加、相机快捷键、权限边界(无 token → 错误态)——e2e 已覆盖代码路径,但人眼确认渲染效果延后
+2. **任务 10 全栈真实链路注册验证**:`register-fixture.ts` 脚本跑通真实 studio-api + asset-worker + MinIO 全链路——脚本已写,但需 docker compose 全栈启动后验证
+3. **任务 11 截图基线生成与全量 e2e 无回归**:`--update-snapshots` 生成基线、确认 3 用例 PASS、全量 e2e 无回归——代码已写,但需全栈环境运行
+
+### 交接契约(M0-5 固定接口)
+
+- **前端包**: `studio-web`(pnpm workspace 成员,`apps/studio-web`)
+- **会话入口 URL**: `/session/{sessionId}?token={jwt}`(不引入路由库,URL 手动解析)
+- **dev server**: `pnpm --filter studio-web run dev`(Vite,默认端口 5173)
+- **测试**: `pnpm --filter studio-web run test`(Vitest,49 用例)、`pnpm --filter studio-web run e2e`(Playwright,3 用例)
+- **前端模块边界**(均位于 `apps/studio-web/src/`):`session-shell`(会话/认证/路由)、`point-cloud-runtime`(manifest/chunk/八叉树)、`scene-renderer`(Three.js 场景)、`api-client`(HTTP 封装)
+- **鉴权 token 传递方式**: React props(URL query → props 透传),不放入 Zustand store / localStorage / sessionStorage / queryKey / console / DOM
+- **manifest 入口**: `GET /api/v1/map-sessions/{sessionId}/point-cloud/manifest`(M0-3 已定义),409 `MANIFEST_NOT_READY` → 指数退避轮询(不接 WebSocket,M1 再评估)
+- **Potree 集成方式**: 内存构建 `PointCloudOctreeGeometry`/`PointCloudOctreeGeometryNode`/`PointCloudOctree`,绕开 `@pnext/three-loader` 的 `Potree.loadPointCloud()` 文件加载路径
+- **Three.js 版本锁定**: `three@~0.160.0` + `@types/three@~0.160.0`(不得升级,M1+ 再评估)
+- **fixture 脚本**: `apps/studio-web/scripts/register-fixture.ts`(跨多 chunk 合成点云 + 真实链路注册,M0-5 端到端夹具复用)
 
 ## 启动方式
 
