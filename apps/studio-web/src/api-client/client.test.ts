@@ -55,4 +55,32 @@ describe("ApiClient", () => {
 
     await expect(client.get("/x")).rejects.toBeInstanceOf(ApiClientError);
   });
+
+  it("throws ApiClientError with NETWORK_ERROR when success response body is not valid JSON", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response("not json", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient({ baseUrl: "http://api.test", token: "tok-123" });
+
+    await expect(client.get("/map-sessions/session-1")).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+      status: 200,
+    });
+  });
+
+  it("throws ApiClientError with NETWORK_ERROR when error response body is not valid JSON", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response("error text", { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient({ baseUrl: "http://api.test", token: "tok-123" });
+
+    await expect(client.get("/map-sessions/session-1")).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+      status: 500,
+    });
+  });
 });

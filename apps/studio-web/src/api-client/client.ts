@@ -42,7 +42,16 @@ export class ApiClient {
       throw await toApiClientError(response);
     }
 
-    return (await response.json()) as T;
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new ApiClientError({
+        code: "NETWORK_ERROR",
+        message: `响应解析失败(HTTP ${response.status})`,
+        status: response.status,
+        traceId: null,
+      });
+    }
   }
 }
 
