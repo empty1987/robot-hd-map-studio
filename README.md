@@ -124,9 +124,36 @@ pnpm --filter studio-web run lint
 
 # Playwright e2e(需后端整栈运行 + fixture 已注册)
 pnpm --filter studio-web run e2e
-# 3 tests: potree-spike + session-load-error + chunk-loading-progress
+# 4 tests: potree-spike(内存八叉树构建,无需后端) + session-viewer 3 个
+#   (授权用户渲染点云与轨迹、错误角色被阻断、无 token 被阻断)
 ```
 
 会话入口 URL 约定: `/session/{sessionId}?token={jwt}`。鉴权 token 仅通过 React props 传递,不写入浏览器持久存储。manifest 未就绪(409 `MANIFEST_NOT_READY`)时前端指数退避轮询,不接 WebSocket。点云渲染通过内存构建 Potree 八叉树(绕开 `Potree.loadPointCloud()` 文件加载路径)。
 
-> 端到端夹具与全栈真实链路验证将随 M0-5 计划接入,详见 `docs/superpowers/plans/` 与 `docs/implementation-status.md`。
+### M0-5:一键演示与文档收尾
+
+新增 `scripts/` pnpm workspace 包(`@hdmap/scripts`),含确定性夹具生成器、compose 健康检查工具和端到端灌入编排脚本。根 `pnpm run demo:m0` 一键启动整条 M0 链路:
+
+```bash
+# 1. 准备环境变量(首次)
+cp infra/compose/.env.example infra/compose/.env
+
+# 2. 一键启动整栈 + 灌入夹具
+pnpm run demo:m0
+# 输出示例:
+#   PROJECT_ID=<uuid>
+#   SESSION_ID=<uuid>
+#   ASSET_ID=<uuid>
+#   VIEWER_URL=http://localhost:5173/session/<sessionId>?token=<token>
+
+# 3. 在另一终端启动前端 dev server
+pnpm --filter studio-web run dev
+
+# 4. 用 VIEWER_URL 在浏览器中打开,查看只读 3D 点云与轨迹
+```
+
+`demo:m0` 做了什么:构建并启动 PostGIS + MinIO + studio-api + asset-worker + minio-init 五个容器 → 等待健康检查 → 建桶/上传夹具/创建项目会话/登记资产/触发分块处理。`minio-init` 是一次性服务,自动创建 MinIO bucket,保证整栈从零启动时不会因 bucket 不存在而失败。
+
+夹具文件位于 `docs/fixtures/demo-park-a/`(程序化生成的去标识化合成数据,617 点 + 21 帧轨迹),是蓝图 9.1 `docs/fixtures/` 目录约定的"去标识化小型测试点云及地图基线"落地。
+
+**排障:如果浏览器打开 `VIEWER_URL` 后一直显示"点云:加载中或尚未绑定"或网络错误**,常见原因是本机 `localhost` 的 IPv6(`::1`)解析路径被 VPN/安全客户端等软件影响,导致 Docker 转发的容器端口经 `localhost` 连不通(原生进程如 Vite dev server 不受影响,`127.0.0.1` 直连通常也不受影响)。排查方法:`curl http://127.0.0.1:8080/actuator/health` 能通但 `curl http://localhost:8080/actuator/health` 不通,即可确认是这个问题。规避方式:在 `infra/compose/.env` 中设置 `MINIO_PUBLIC_ENDPOINT=http://127.0.0.1:9000`(浏览器直连 MinIO 用),并在运行 `seed-demo-fixture`/`register-fixture`/`pnpm --filter studio-web run e2e` 时通过 `STUDIO_API_URL`/`ASSET_WORKER_URL`/`MINIO_ENDPOINT`/`VITE_STUDIO_API_URL` 环境变量临时覆盖为 `127.0.0.1`。**注意不要把 `MINIO_ENDPOINT` 当作 `demo:m0` 整条命令链的前缀覆盖**——它同时是 `docker-compose.yml` 里 studio-api 容器内部连接 MinIO 用的变量名(容器内必须是 `http://minio:9000`),整链路统一覆盖会连带污染容器内部配置;只在单独调用 `seed-demo-fixture`/e2e 时覆盖即可。
