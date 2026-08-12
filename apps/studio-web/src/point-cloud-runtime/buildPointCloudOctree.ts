@@ -98,7 +98,19 @@ export function buildPointCloudOctree(
 ): PointCloudOctree {
   const pcoGeometry = buildOctreeGeometry(rootBoundingBox, leaves);
   const potree = new Potree();
-  return new PointCloudOctree(potree, pcoGeometry);
+  const pointCloud = new PointCloudOctree(potree, pcoGeometry);
+
+  // @pnext/three-loader 默认 minNodePixelSize=200:节点包围球投影到屏幕上
+  // 的半径小于 200px 就被 Potree.updatePointClouds 直接跳过渲染(真实多分辨率
+  // 八叉树里,这是"这一级太小,该显示更精细的子级"的正常 LOD 剔除逻辑)。我们
+  // 这里手搭的是单层八叉树,每个叶子(chunk)都是唯一、不可再细分的最终数据,
+  // 没有更精细的子级可以顶上——一旦某个 chunk 在当前相机距离下投影小于 200px
+  // (对于覆盖整个点云范围的相机视角,几乎总会发生),它就会被静默跳过、完全
+  // 不渲染,而不报任何错误。这里关掉这条剔除逻辑,保证所有已加载的 chunk
+  // 始终可见。
+  pointCloud.minNodePixelSize = 0;
+
+  return pointCloud;
 }
 
 function buildLeafGeometry(positions: Float32Array): BufferGeometry {
