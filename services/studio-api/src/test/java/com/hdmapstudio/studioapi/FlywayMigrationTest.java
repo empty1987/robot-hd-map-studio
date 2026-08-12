@@ -33,7 +33,13 @@ class FlywayMigrationTest {
             while (resultSet.next()) {
                 tableNames.add(resultSet.getString("table_name"));
             }
-            assertThat(tableNames).contains("map_project", "map_session", "point_cloud_asset");
+            assertThat(tableNames)
+                    .contains(
+                            "map_project",
+                            "map_session",
+                            "point_cloud_asset",
+                            "map_revision",
+                            "edit_operation");
         }
     }
 }
