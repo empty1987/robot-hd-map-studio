@@ -255,6 +255,13 @@
 - M1 编辑功能需扩展 `packages/contracts/openapi/studio-api.yaml`(`MapRevision`/`SemanticFeature`/`FeatureRelation` schema)和 `infra/db` 迁移——遵循先扩展 contracts、再实现后端、再接前端的模式
 - `studio-web` 不在 docker-compose 中,由 Playwright `webServer` 或用户手动启动 dev server
 
+## M0-5 之后:首次真人工浏览器验证发现的两个修复(未走独立 SDD 计划,直接在 master 上修)
+
+M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此前只有 API 级验证 + 用小夹具的 e2e),暴露了两个此前从未被任何自动化测试捕获的问题:
+
+1. **`demo:m0` 夹具触发八叉树单层子节点上限崩溃**(`e8136c0`):默认 10 米分块格网配上这份夹具的几何形状切出 10 个 chunk,超过 `buildOctreeGeometry` 的 8 子节点硬上限,点云和轨迹完全不渲染。改用 20 米格网(6 个 chunk),新增 `demoFixtureChunking.test.ts` 交叉验证真实生成器 + 真实分块算法的产出不超限。**多层八叉树分组本身仍未实现**,留给 M1 或后续 M0 补丁。
+2. **点云散点自 M0-4 起从未真正可见过**(`13943d8`):修完 1 之后依然只看到坐标轴和轨迹线。排查 `@pnext/three-loader` 打包源码确认 `PointCloudOctree.minNodePixelSize` 默认 200px——节点投影小于这个阈值就被静默剔除,不报错。这是给真实多分辨率八叉树设计的 LOD 逻辑,但我们手搭的单层八叉树每个叶子都是不可再细分的终态数据,几乎总会被剔除。修复:构造后显式设 `minNodePixelSize = 0`。用两份不同尺度的夹具(M0-5 演示夹具 + M0-4 e2e 小夹具)分别验证,确认是普适性 bug。**Playwright 截图 diff 的 5% 容差对这类"点太少太小"的问题不敏感**,导致这个 bug 能在"e2e 全绿"状态下存在了整个 M0-4 阶段——这个测试容差本身的问题记录在案,未在本次修复。
+
 ## 启动方式
 
 见 [README.md](../README.md)。
