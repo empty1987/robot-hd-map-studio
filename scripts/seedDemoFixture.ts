@@ -107,6 +107,11 @@ async function main(): Promise<void> {
       expectedSha256: sha256,
       srid: 4547,
       origin: { srid: 4547, x: 0, y: 0, z: 0 },
+      // 默认格网(10 米)会把这份夹具切成 10 个 chunk,超过前端单层八叉树
+      // 8 子节点上限(buildOctreeGeometry 会直接拒绝渲染)。20 米格网让这份
+      // 固定几何形状稳定产出 6 个 chunk;见
+      // scripts/fixtures/demoFixtureChunking.test.ts 的回归测试。
+      cellSizeMeters: 20,
     }),
   });
   if (!processResponse.ok) {

@@ -109,6 +109,9 @@ importers:
         specifier: workspace:*
         version: link:../packages/contracts
     devDependencies:
+      '@hdmap/asset-worker':
+        specifier: workspace:*
+        version: link:../services/asset-worker
       '@types/node':
         specifier: ^20.16.5
         version: 20.19.43
