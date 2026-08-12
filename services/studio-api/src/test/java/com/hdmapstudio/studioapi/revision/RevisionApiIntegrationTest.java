@@ -410,6 +410,28 @@ class RevisionApiIntegrationTest {
                 .andExpect(jsonPath("$.code").value("REVISION_NOT_FOUND"));
     }
 
+    @Test
+    void releasedLockHasNullLockFieldsInRevisionRead() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        // 释放锁
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/v1/map-revisions/{revisionId}/lock", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken))
+                .andExpect(status().isNoContent());
+
+        // 读取草稿,验证 lockHolderSubject 和 lockExpiresAt 都为 null
+        mockMvc.perform(get("/api/v1/map-revisions/{revisionId}", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(lock.revisionId))
+                .andExpect(jsonPath("$.lockHolderSubject").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.lockExpiresAt").value(org.hamcrest.Matchers.nullValue()));
+    }
+
     /** 测试内部小工具:获取锁并把 revisionId/lockToken 一起返回,减少重复代码。 */
     private record AcquiredLock(String revisionId, String lockToken) {}
 
