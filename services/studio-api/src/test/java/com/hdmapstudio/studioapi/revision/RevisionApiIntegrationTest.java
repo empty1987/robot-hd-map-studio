@@ -203,4 +203,183 @@ class RevisionApiIntegrationTest {
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
     }
+
+    @Test
+    void submittingNewOperationsAppliesAllAndIncrementsVersionOnce() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        String op1 = java.util.UUID.randomUUID().toString();
+        String op2 = java.util.UUID.randomUUID().toString();
+        String body = """
+                {"expectedVersion":0,"operations":[
+                  {"operationId":"%s","type":"NOOP","payload":{"a":1}},
+                  {"operationId":"%s","type":"NOOP","payload":{"a":2}}
+                ]}
+                """.formatted(op1, op2);
+
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.appliedCount").value(2));
+    }
+
+    @Test
+    void resubmittingSameBatchIsPureRetryAndDoesNotBumpVersion() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        String op1 = java.util.UUID.randomUUID().toString();
+        String body = """
+                {"expectedVersion":0,"operations":[
+                  {"operationId":"%s","type":"NOOP","payload":{}}
+                ]}
+                """.formatted(op1);
+
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1));
+
+        // 网络抖动导致客户端不确定第一次请求是否送达,原样重放同一批次:
+        // expectedVersion 仍传 0(客户端认知里的旧版本),服务端应该识别出这批
+        // 操作全部已存在,直接返回当前版本(1),appliedCount=0,不报冲突。
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.appliedCount").value(0));
+    }
+
+    @Test
+    void mixedNewAndDuplicateOperationsOnlyAppliesNewOnes() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        String op1 = java.util.UUID.randomUUID().toString();
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedVersion":0,"operations":[
+                                  {"operationId":"%s","type":"NOOP","payload":{}}
+                                ]}
+                                """.formatted(op1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1));
+
+        String op2 = java.util.UUID.randomUUID().toString();
+        // 第二批混合了已应用的 op1 和全新的 op2,还要用最新版本号(1)重新提交
+        // ——expectedVersion 已经不是 0 了,前端应该先感知到第一批成功、更新
+        // 本地版本号再打包下一批,这正是"整批原子提交、单个 ETag"设计要求
+        // 客户端做的事。
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedVersion":1,"operations":[
+                                  {"operationId":"%s","type":"NOOP","payload":{}},
+                                  {"operationId":"%s","type":"NOOP","payload":{}}
+                                ]}
+                                """.formatted(op1, op2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.appliedCount").value(1));
+    }
+
+    @Test
+    void duplicateOperationIdWithinSameBatchIsDeduplicated() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        String op1 = java.util.UUID.randomUUID().toString();
+        // 同一个 operationId 在同一批里出现两次(客户端 bug 场景):
+        // 不应该因为主键冲突而 500,应该只应用一次。
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedVersion":0,"operations":[
+                                  {"operationId":"%s","type":"NOOP","payload":{"first":true}},
+                                  {"operationId":"%s","type":"NOOP","payload":{"second":true}}
+                                ]}
+                                """.formatted(op1, op1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.appliedCount").value(1));
+    }
+
+    @Test
+    void submittingWithStaleExpectedVersionReturnsRevisionConflictAndAppliesNothing() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedVersion":99,"operations":[
+                                  {"operationId":"%s","type":"NOOP","payload":{}}
+                                ]}
+                                """.formatted(java.util.UUID.randomUUID())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVISION_CONFLICT"));
+
+        // 冲突后版本号必须原封不动(没有任何写入发生)。读取草稿详情的 GET 端点
+        // 是 Task 6 的产出,M1-1 尚未实现,这里直接查仓储验证,与
+        // differentActorCanAcquireLockAfterItExpires 用例一致的做法。
+        MapRevisionEntity entity =
+                revisionRepository.findById(java.util.UUID.fromString(lock.revisionId)).orElseThrow();
+        org.assertj.core.api.Assertions.assertThat(entity.getVersion()).isZero();
+    }
+
+    @Test
+    void submittingOperationsWithoutValidLockReturnsLockConflict() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", java.util.UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedVersion":0,"operations":[
+                                  {"operationId":"%s","type":"NOOP","payload":{}}
+                                ]}
+                                """.formatted(java.util.UUID.randomUUID())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("LOCK_CONFLICT"));
+    }
+
+    /** 测试内部小工具:获取锁并把 revisionId/lockToken 一起返回,减少重复代码。 */
+    private record AcquiredLock(String revisionId, String lockToken) {}
+
+    private AcquiredLock acquireLock(String sessionId, String editorToken) throws Exception {
+        String response = mockMvc.perform(
+                        post("/api/v1/map-sessions/{sessionId}/revision/lock", sessionId)
+                                .header("Authorization", "Bearer " + editorToken))
+                .andReturn().getResponse().getContentAsString();
+        var json = objectMapper.readTree(response);
+        return new AcquiredLock(json.get("revisionId").asText(), json.get("lockToken").asText());
+    }
 }

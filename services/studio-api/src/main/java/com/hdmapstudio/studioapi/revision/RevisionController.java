@@ -1,6 +1,8 @@
 package com.hdmapstudio.studioapi.revision;
 
 import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
+import com.hdmapstudio.studioapi.contracts.SubmitOperationsRequest;
+import com.hdmapstudio.studioapi.contracts.SubmitOperationsResponse;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -8,6 +10,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -44,5 +47,21 @@ public class RevisionController {
             @PathVariable UUID revisionId, @RequestHeader("X-Lock-Token") UUID lockToken) {
         revisionService.releaseLock(revisionId, lockToken);
         return ResponseEntity.noContent().build();
+    }
+
+    /** 幂等提交一批编辑操作。 */
+    @PostMapping("/map-revisions/{revisionId}/operations")
+    @PreAuthorize("hasRole('MAP_EDITOR')")
+    public SubmitOperationsResponse submitOperations(
+            @PathVariable UUID revisionId,
+            @RequestHeader("X-Lock-Token") UUID lockToken,
+            @jakarta.validation.Valid @RequestBody SubmitOperationsRequest request,
+            Authentication authentication) {
+        return revisionService.submitOperations(
+                revisionId,
+                lockToken,
+                request.getExpectedVersion(),
+                authentication.getName(),
+                request.getOperations());
     }
 }

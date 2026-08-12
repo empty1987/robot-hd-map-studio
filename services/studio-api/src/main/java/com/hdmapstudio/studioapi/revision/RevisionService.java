@@ -3,6 +3,7 @@ package com.hdmapstudio.studioapi.revision;
 import com.hdmapstudio.studioapi.common.ApiException;
 import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
 import com.hdmapstudio.studioapi.contracts.ErrorCode;
+import com.hdmapstudio.studioapi.contracts.SubmitOperationsResponse;
 import com.hdmapstudio.studioapi.session.SessionService;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,12 +27,19 @@ public class RevisionService {
     private static final Duration LOCK_TTL = Duration.ofSeconds(45);
 
     private final MapRevisionRepository revisionRepository;
+    private final EditOperationRepository operationRepository;
     private final SessionService sessionService;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     public RevisionService(
-            MapRevisionRepository revisionRepository, SessionService sessionService) {
+            MapRevisionRepository revisionRepository,
+            EditOperationRepository operationRepository,
+            SessionService sessionService,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         this.revisionRepository = revisionRepository;
+        this.operationRepository = operationRepository;
         this.sessionService = sessionService;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -107,6 +115,102 @@ public class RevisionService {
         entity.setLockExpiresAt(null);
         entity.setUpdatedAt(Instant.now());
         revisionRepository.save(entity);
+    }
+
+    /**
+     * 幂等提交一批编辑操作。整批在一次调用里原子应用:锁校验和版本校验都
+     * 通过后,才会真正写入 edit_operation 并推进 version;任一校验失败,
+     * 不产生任何写入。
+     *
+     * <p>幂等去重发生在两个层面:(1)同一批次内按 operationId 去重(客户端 bug
+     * 导致的批内重复,只应用一次);(2)跨请求去重——先查询哪些 operationId
+     * 已经在数据库里,只应用没见过的。如果整批(去重后)都已存在,视为纯网络
+     * 重试,直接返回当前 version,appliedCount=0,不再 +1。
+     */
+    public SubmitOperationsResponse submitOperations(
+            UUID revisionId,
+            UUID lockToken,
+            long expectedVersion,
+            String actorSubject,
+            java.util.List<com.hdmapstudio.studioapi.contracts.EditOperationInput> operations) {
+        MapRevisionEntity entity = getRevisionEntityOrThrow(revisionId);
+        requireValidLock(entity, lockToken);
+
+        // 批内去重:同一 operationId 重复出现时只保留第一次。
+        java.util.Map<UUID, com.hdmapstudio.studioapi.contracts.EditOperationInput> distinctByOperationId =
+                new java.util.LinkedHashMap<>();
+        for (var op : operations) {
+            distinctByOperationId.putIfAbsent(op.getOperationId(), op);
+        }
+
+        java.util.Set<UUID> existingIds = new java.util.HashSet<>();
+        operationRepository.findAllById(distinctByOperationId.keySet())
+                .forEach(existing -> existingIds.add(existing.getId()));
+
+        var newOps =
+                distinctByOperationId.values().stream()
+                        .filter(op -> !existingIds.contains(op.getOperationId()))
+                        .toList();
+
+        SubmitOperationsResponse response = new SubmitOperationsResponse();
+        if (newOps.isEmpty()) {
+            // 去重后批次内没有任何"没见过"的操作:视为纯网络重试,不做版本校验
+            // ——即使客户端携带的 expectedVersion 已经落后于当前 version,也不
+            // 应该报冲突,因为这批操作确实已经全部生效过了,直接返回当前状态。
+            response.setVersion(entity.getVersion());
+            response.setAppliedCount(0);
+            return response;
+        }
+
+        // 只有当这批里确实存在需要真正写入的新操作时,才校验 expectedVersion——
+        // 这保证了"整批原子提交、单个 ETag"语义:一旦有新内容要落盘,必须基于
+        // 调用方认知的版本号做乐观并发校验,过期则整批拒绝、不产生任何写入。
+        if (entity.getVersion() != expectedVersion) {
+            throw new ApiException(
+                    ErrorCode.REVISION_CONFLICT,
+                    HttpStatus.CONFLICT,
+                    "版本已过期,当前版本: " + entity.getVersion());
+        }
+
+        long nextSequence =
+                operationRepository
+                        .findFirstByRevisionIdOrderBySequenceDesc(revisionId)
+                        .map(op -> op.getSequence() + 1)
+                        .orElse(0L);
+
+        Instant now = Instant.now();
+        java.util.List<EditOperationEntity> toSave = new java.util.ArrayList<>();
+        for (var input : newOps) {
+            EditOperationEntity op = new EditOperationEntity();
+            op.setId(input.getOperationId());
+            op.setRevisionId(revisionId);
+            op.setSequence(nextSequence);
+            nextSequence += 1;
+            op.setType(input.getType());
+            op.setPayload(writePayload(input));
+            op.setActorSubject(actorSubject);
+            op.setCreatedAt(now);
+            toSave.add(op);
+        }
+        operationRepository.saveAll(toSave);
+
+        entity.setVersion(entity.getVersion() + 1);
+        entity.setUpdatedAt(now);
+        MapRevisionEntity saved = revisionRepository.save(entity);
+
+        response.setVersion(saved.getVersion());
+        response.setAppliedCount(newOps.size());
+        return response;
+    }
+
+    /** 把 payload(Map&lt;String,Object&gt;)序列化成字符串存入 TEXT 列。 */
+    private String writePayload(com.hdmapstudio.studioapi.contracts.EditOperationInput input) {
+        try {
+            return objectMapper.writeValueAsString(input.getPayload());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new ApiException(
+                    ErrorCode.INTERNAL_ERROR, HttpStatus.INTERNAL_SERVER_ERROR, "操作序列化失败");
+        }
     }
 
     /** 按 ID 读取草稿实体,不存在抛 404 REVISION_NOT_FOUND。 */
