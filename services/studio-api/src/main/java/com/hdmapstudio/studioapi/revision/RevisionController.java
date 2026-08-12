@@ -2,10 +2,13 @@ package com.hdmapstudio.studioapi.revision;
 
 import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
 import java.util.UUID;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,5 +35,14 @@ public class RevisionController {
     public AcquireLockResponse acquireOrRenewLock(
             @PathVariable UUID sessionId, Authentication authentication) {
         return revisionService.acquireOrRenewLock(sessionId, authentication.getName());
+    }
+
+    /** 释放编辑锁。 */
+    @DeleteMapping("/map-revisions/{revisionId}/lock")
+    @PreAuthorize("hasRole('MAP_EDITOR')")
+    public ResponseEntity<Void> releaseLock(
+            @PathVariable UUID revisionId, @RequestHeader("X-Lock-Token") UUID lockToken) {
+        revisionService.releaseLock(revisionId, lockToken);
+        return ResponseEntity.noContent().build();
     }
 }

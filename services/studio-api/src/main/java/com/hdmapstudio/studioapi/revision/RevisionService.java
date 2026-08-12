@@ -92,4 +92,50 @@ public class RevisionService {
         response.setVersion(saved.getVersion());
         return response;
     }
+
+    /**
+     * 释放编辑锁。要求携带当前持有的 lockToken——不匹配或已过期都视为
+     * LOCK_CONFLICT(避免释放掉别人刚获取的新锁,或对一个已经不存在的锁
+     * 报出误导性的成功)。
+     */
+    public void releaseLock(UUID revisionId, UUID lockToken) {
+        MapRevisionEntity entity = getRevisionEntityOrThrow(revisionId);
+        requireValidLock(entity, lockToken);
+
+        entity.setLockToken(null);
+        entity.setLockHolderSubject(null);
+        entity.setLockExpiresAt(null);
+        entity.setUpdatedAt(Instant.now());
+        revisionRepository.save(entity);
+    }
+
+    /** 按 ID 读取草稿实体,不存在抛 404 REVISION_NOT_FOUND。 */
+    private MapRevisionEntity getRevisionEntityOrThrow(UUID revisionId) {
+        return revisionRepository
+                .findById(revisionId)
+                .orElseThrow(
+                        () ->
+                                new ApiException(
+                                        ErrorCode.REVISION_NOT_FOUND,
+                                        HttpStatus.NOT_FOUND,
+                                        "草稿不存在: " + revisionId));
+    }
+
+    /**
+     * 校验调用方携带的 lockToken 与当前持有的锁匹配且未过期。
+     * Task 5 的 submitOperations 复用这段校验,保证"提交操作"与"释放锁"
+     * 走同一套锁有效性判定,不会出现两处逻辑不一致的漂移。
+     */
+    private void requireValidLock(MapRevisionEntity entity, UUID lockToken) {
+        Instant now = Instant.now();
+        boolean valid =
+                entity.getLockToken() != null
+                        && entity.getLockToken().equals(lockToken)
+                        && entity.getLockExpiresAt() != null
+                        && entity.getLockExpiresAt().isAfter(now);
+        if (!valid) {
+            throw new ApiException(
+                    ErrorCode.LOCK_CONFLICT, HttpStatus.CONFLICT, "编辑锁未持有或已过期");
+        }
+    }
 }

@@ -137,4 +137,70 @@ class RevisionApiIntegrationTest {
                         .header("Authorization", "Bearer " + reviewerToken))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void releasingHeldLockSucceedsAndAllowsImmediateReacquisitionByOthers() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String firstEditorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        String secondEditorToken = JwtTestSupport.tokenFor(jwtService, "editor-2", "MAP_EDITOR");
+
+        String lockResponse = mockMvc.perform(
+                        post("/api/v1/map-sessions/{sessionId}/revision/lock", sessionId)
+                                .header("Authorization", "Bearer " + firstEditorToken))
+                .andReturn().getResponse().getContentAsString();
+        var lockJson = objectMapper.readTree(lockResponse);
+        String revisionId = lockJson.get("revisionId").asText();
+        String lockToken = lockJson.get("lockToken").asText();
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/v1/map-revisions/{revisionId}/lock", revisionId)
+                        .header("Authorization", "Bearer " + firstEditorToken)
+                        .header("X-Lock-Token", lockToken))
+                .andExpect(status().isNoContent());
+
+        // 释放后,另一个用户应该能立即获取到锁(不受之前持有者影响)。
+        mockMvc.perform(post("/api/v1/map-sessions/{sessionId}/revision/lock", sessionId)
+                        .header("Authorization", "Bearer " + secondEditorToken))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void releasingWithMismatchedLockTokenReturnsLockConflict() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+
+        String lockResponse = mockMvc.perform(
+                        post("/api/v1/map-sessions/{sessionId}/revision/lock", sessionId)
+                                .header("Authorization", "Bearer " + editorToken))
+                .andReturn().getResponse().getContentAsString();
+        String revisionId = objectMapper.readTree(lockResponse).get("revisionId").asText();
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/v1/map-revisions/{revisionId}/lock", revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", "99999999-9999-9999-9999-999999999999"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("LOCK_CONFLICT"));
+    }
+
+    @Test
+    void releasingWithoutLockTokenHeaderReturns400WithApiErrorBody() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+
+        String lockResponse = mockMvc.perform(
+                        post("/api/v1/map-sessions/{sessionId}/revision/lock", sessionId)
+                                .header("Authorization", "Bearer " + editorToken))
+                .andReturn().getResponse().getContentAsString();
+        String revisionId = objectMapper.readTree(lockResponse).get("revisionId").asText();
+
+        // 缺失必填的 X-Lock-Token 头:必须落到 GlobalExceptionHandler,
+        // 返回契约里的 ApiError JSON,而不是 Spring 默认的空/HTML 400 页面。
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/v1/map-revisions/{revisionId}/lock", revisionId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+    }
 }
