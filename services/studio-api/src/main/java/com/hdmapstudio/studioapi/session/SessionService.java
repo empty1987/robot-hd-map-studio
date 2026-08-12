@@ -118,6 +118,20 @@ public class SessionService {
     }
 
     /**
+     * 将会话状态从 ASSET_INGESTED 推进到 EDITING(RevisionModule 首次为该会话
+     * 创建草稿、成功获取编辑锁时调用)。已经是 EDITING 或更晚状态时不做任何
+     * 改动,保证重复调用幂等——RevisionModule 只在"发现草稿不存在、新建"这
+     * 一条路径调用它,但幂等性让这个方法本身不必依赖调用方保证只调一次。
+     */
+    public void markEditingStarted(UUID sessionId) {
+        MapSessionEntity entity = getSessionEntityOrThrow(sessionId);
+        if (SessionStatus.ASSET_INGESTED.getValue().equals(entity.getStatus())) {
+            entity.setStatus(SessionStatus.EDITING.getValue());
+            sessionRepository.save(entity);
+        }
+    }
+
+    /**
      * 为会话绑定点云资产(Task 4 AssetModule 调用)。
      *
      * <p>若资产 ID 未变则跳过写入,避免无意义 UPDATE。
