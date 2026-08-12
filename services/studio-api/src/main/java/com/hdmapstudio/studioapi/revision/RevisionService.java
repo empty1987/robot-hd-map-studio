@@ -203,6 +203,27 @@ public class RevisionService {
         return response;
     }
 
+    /** 按 ID 读取草稿详情,不存在抛 404 REVISION_NOT_FOUND。 */
+    public com.hdmapstudio.studioapi.contracts.MapRevision getRevisionOrThrow(UUID revisionId) {
+        return toApiModel(getRevisionEntityOrThrow(revisionId));
+    }
+
+    /** 实体 → contracts MapRevision 模型。lockExpiresAt 为 null 时保持 null,不做兜底值。 */
+    private com.hdmapstudio.studioapi.contracts.MapRevision toApiModel(MapRevisionEntity entity) {
+        var model = new com.hdmapstudio.studioapi.contracts.MapRevision();
+        model.setId(entity.getId());
+        model.setSessionId(entity.getSessionId());
+        model.setVersion(entity.getVersion());
+        model.setLockHolderSubject(entity.getLockHolderSubject());
+        model.setLockExpiresAt(
+                entity.getLockExpiresAt() == null
+                        ? null
+                        : entity.getLockExpiresAt().atOffset(ZoneOffset.UTC));
+        model.setCreatedAt(entity.getCreatedAt().atOffset(ZoneOffset.UTC));
+        model.setUpdatedAt(entity.getUpdatedAt().atOffset(ZoneOffset.UTC));
+        return model;
+    }
+
     /** 把 payload(Map&lt;String,Object&gt;)序列化成字符串存入 TEXT 列。 */
     private String writePayload(com.hdmapstudio.studioapi.contracts.EditOperationInput input) {
         try {

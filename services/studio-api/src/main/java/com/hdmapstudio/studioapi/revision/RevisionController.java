@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -63,5 +64,14 @@ public class RevisionController {
                 request.getExpectedVersion(),
                 authentication.getName(),
                 request.getOperations());
+    }
+
+    /** 读取草稿详情。 */
+    @GetMapping("/map-revisions/{revisionId}")
+    @PreAuthorize(
+            "hasAnyRole('MAP_EDITOR','MAP_REVIEWER','DEPLOYMENT_MANAGER','SYSTEM_WORKER')")
+    public com.hdmapstudio.studioapi.contracts.MapRevision getRevision(
+            @PathVariable UUID revisionId) {
+        return revisionService.getRevisionOrThrow(revisionId);
     }
 }

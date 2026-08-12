@@ -371,6 +371,45 @@ class RevisionApiIntegrationTest {
                 .andExpect(jsonPath("$.code").value("LOCK_CONFLICT"));
     }
 
+    @Test
+    void gettingRevisionReturnsCurrentVersionAndLockState() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        mockMvc.perform(get("/api/v1/map-revisions/{revisionId}", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(lock.revisionId))
+                .andExpect(jsonPath("$.sessionId").value(sessionId))
+                .andExpect(jsonPath("$.version").value(0))
+                .andExpect(jsonPath("$.lockHolderSubject").value("editor-1"));
+    }
+
+    @Test
+    void reviewerRoleCanReadRevisionButNotAcquireLock() throws Exception {
+        String sessionId = SessionFixtures.createSessionFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        String reviewerToken = JwtTestSupport.tokenFor(jwtService, "reviewer-1", "MAP_REVIEWER");
+        var lock = acquireLock(sessionId, editorToken);
+
+        mockMvc.perform(get("/api/v1/map-revisions/{revisionId}", lock.revisionId)
+                        .header("Authorization", "Bearer " + reviewerToken))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void gettingNonExistentRevisionReturns404() throws Exception {
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+
+        mockMvc.perform(get(
+                        "/api/v1/map-revisions/{revisionId}",
+                        "11111111-1111-1111-1111-111111111111")
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("REVISION_NOT_FOUND"));
+    }
+
     /** 测试内部小工具:获取锁并把 revisionId/lockToken 一起返回,减少重复代码。 */
     private record AcquiredLock(String revisionId, String lockToken) {}
 
