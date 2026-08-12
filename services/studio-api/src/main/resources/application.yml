@@ -26,11 +26,18 @@ jwt:
   secret: ${JWT_SECRET:dev-only-secret-key-not-for-production-use-change-me-32bytes}
   issuer: hdmap-studio-api
 
+# 跨域(M0-5 端到端联调发现并修复):studio-web dev server 与 studio-api
+# 是两个不同源,浏览器 fetch 需要服务端显式放行才不会被拦截。逗号分隔多个源。
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+
 minio:
   # 内部端点:studio-api 进程用它读取 manifest.json(容器间 DNS,如 docker-compose 内的 `minio`)。
   endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
-  # 公网端点:只用于生成预签名 URL 字符串,浏览器必须能直接访问它。
-  # 预签名是纯本地 HMAC 签名运算,不需要网络连通到这个地址,所以两个端点可以不同。
+  # 公网端点:只用于生成预签名 URL 字符串,浏览器必须能直接访问它,两个端点可以不同。
+  # 注意:MinioConfig 必须给两个客户端都显式配置 region,否则 minio-java SDK 会为了
+  # 自动探测 bucket region 而对该端点发起一次真实网络请求,studio-api 容器内网络
+  # 无法连通宿主机地址时会因此报错(M0-5 端到端联调时发现并修复,详见 MinioConfig)。
   public-endpoint: ${MINIO_PUBLIC_ENDPOINT:http://localhost:9000}
   access-key: ${MINIO_ROOT_USER:hdmap_minio}
   secret-key: ${MINIO_ROOT_PASSWORD:hdmap_minio_dev_password}

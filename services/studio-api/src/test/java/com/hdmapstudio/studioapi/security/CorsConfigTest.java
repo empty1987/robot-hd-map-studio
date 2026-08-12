@@ -1,0 +1,67 @@
+package com.hdmapstudio.studioapi.security;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.hdmapstudio.studioapi.support.JwtTestSupport;
+import com.hdmapstudio.studioapi.support.PostgresTestContainerConfig;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * CORS 回归测试(M0-5 端到端联调发现并修复,见 {@link CorsConfig})。
+ *
+ * <p>studio-web dev server(默认 http://localhost:5173)与 studio-api 是不同源,
+ * 之前完全没有 CORS 配置,浏览器会静默拦截所有跨域响应——这个缺口存在了整个
+ * M0-2/M0-3 阶段,直到 M0-5 第一次真实对着全栈打开浏览器才被发现。
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@ContextConfiguration(initializers = PostgresTestContainerConfig.class)
+class CorsConfigTest {
+
+    private static final String ALLOWED_ORIGIN = "http://localhost:5173";
+
+    @Autowired private MockMvc mockMvc;
+    @Autowired private JwtService jwtService;
+
+    @Test
+    void preflightRequestFromAllowedOriginIsPermittedWithoutAuthentication() throws Exception {
+        // 预检请求不带 Authorization 头,必须在到达鉴权过滤器之前就被 CORS 放行,
+        // 否则浏览器发起的真实请求永远不会被发送。
+        mockMvc.perform(options("/api/v1/map-sessions/11111111-1111-1111-1111-111111111111")
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN));
+    }
+
+    @Test
+    void actualResponseFromAllowedOriginCarriesAccessControlAllowOriginHeader() throws Exception {
+        String token = JwtTestSupport.tokenFor(jwtService, "cors-check", "MAP_EDITOR");
+
+        mockMvc.perform(get("/api/v1/map-sessions/11111111-1111-1111-1111-111111111111")
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN));
+    }
+
+    @Test
+    void requestFromDisallowedOriginHasNoAccessControlAllowOriginHeader() throws Exception {
+        String token = JwtTestSupport.tokenFor(jwtService, "cors-check", "MAP_EDITOR");
+
+        mockMvc.perform(get("/api/v1/map-sessions/11111111-1111-1111-1111-111111111111")
+                        .header(HttpHeaders.ORIGIN, "http://evil.example.com")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+}

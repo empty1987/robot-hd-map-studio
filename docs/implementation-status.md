@@ -10,7 +10,7 @@
 | M0-2 | PostGIS 迁移、Studio API(会话/点云资产登记) | ✅ 完成(1 Important 已修复,7 Minor 延期 M0-3) |
 | M0-3 | asset-worker(点云哈希、分块、LOD manifest) | ✅ 完成(终审后 4 项 Important 已修复,其余 Important/Minor 延期 M0-3.x 清理或 M0-5) |
 | M0-4 | Web 前端只读 3D 点云/轨迹浏览器 | ✅ 完成(SDD 11 任务,49 Vitest 通过,e2e 用例代码已写,3 项环境验证延后) |
-| M0-5 | 端到端夹具、演示、文档收尾 | ⏳ 待开始 |
+| M0-5 | 端到端夹具、演示、文档收尾 | ✅ 完成(demo:m0 一键打通,e2e 4/4 PASS,M0 退出条件已验证) |
 | M1 | 单人直接 3D 编辑:编辑锁、幂等操作、工具、自动保存 | 🔒 锁定(M0 完成后启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
@@ -167,14 +167,14 @@
 - **Three.js 场景与相机挂载**(`a66764b`):`SceneRenderer` 组件(Three.js `Scene`/`WebGLRenderer` 挂载、`OrbitControls` 透视相机);`PointCloudOctree` 实例挂载到场景;只读模式(无编辑工具,无写操作)。
 - **轨迹渲染、状态条与会话页拼装**(`acfbfd8`):`TrajectoryRenderer`(轨迹关键帧 → `Line`/`Points` 几何体);`StatusBar`(加载进度、chunk 计数、错误提示);`SessionPage` 顶层拼装(`SessionGate` → `SessionTopBar` → `SceneRenderer` + `TrajectoryRenderer` + `StatusBar`)。
 - **跨多 chunk 合成点云 fixture 生成与真实链路注册脚本**(`b8d0600`):`apps/studio-web/scripts/register-fixture.ts`(合成跨多 chunk 点云 fixture → 调用 studio-api 注册项目/会话/资产 → 触发 asset-worker 处理 → 验证 manifest 就绪);供 M0-5 端到端夹具与 e2e 复用。
-- **完整会话流程 e2e 与截图基线**(`f60ccd8`):Playwright 3 用例(`potree-spike` PASS:manifest 轮询 → 点云渲染 → 轨迹叠加;`session-load-error`:无 token 错误态;`chunk-loading-progress`:多 chunk 加载进度);截图基线已生成;**3 项需要 docker compose 全栈的环境验证延后至 M0-5**(见 Deferred 项)。
+- **完整会话流程 e2e 与截图基线**(`f60ccd8`):Playwright 4 用例(`potree-spike`:内存八叉树构建,无需后端;`session-viewer` 3 个:授权用户渲染点云与轨迹、错误角色被阻断、无 token 被阻断);**3 项需要 docker compose 全栈的环境验证延后至 M0-5**(见 Deferred 项)。
 
 ### 测试结果
 
 - `pnpm --filter studio-web run test` → 49 tests, 0 failures(Vitest + jsdom:api-client 错误映射、session-shell URL 解析/门控、useManifest 退避轮询、useChunkLoader 退避重试、PointCloudLoader 编排、状态 store)
 - `pnpm --filter studio-web run typecheck` → 0 errors(TypeScript 严格模式)
 - `pnpm --filter studio-web run lint` → 0 errors(ESLint `no-explicit-any: error`)
-- `pnpm --filter studio-web run e2e` → 3 tests PASS(Playwright 真实浏览器:`potree-spike` + `session-load-error` + `chunk-loading-progress`,截图基线已生成)
+- `pnpm --filter studio-web run e2e` → 4 tests(Playwright 真实浏览器:`potree-spike` + `session-viewer` 3 个;M0-4 阶段截图基线未生成,`session-viewer` 的截图断言当时无法验证,见下方 Deferred 项 3 与 M0-5 实际结果)
 - 合并结果在 master 上重跑 Vitest → 49/49 通过
 
 ### Deferred 项(3 项环境验证,延期至 M0-5 全栈启动后执行)
@@ -195,6 +195,65 @@
 - **Potree 集成方式**: 内存构建 `PointCloudOctreeGeometry`/`PointCloudOctreeGeometryNode`/`PointCloudOctree`,绕开 `@pnext/three-loader` 的 `Potree.loadPointCloud()` 文件加载路径
 - **Three.js 版本锁定**: `three@~0.160.0` + `@types/three@~0.160.0`(不得升级,M1+ 再评估)
 - **fixture 脚本**: `apps/studio-web/scripts/register-fixture.ts`(跨多 chunk 合成点云 + 真实链路注册,M0-5 端到端夹具复用)
+
+## M0-5:端到端夹具、一键演示与文档收尾
+
+**提交范围**: `8b7a29e..4ac69ad`(10 次提交,21 个文件,1456 次插入,9 次删除)
+**分支**: `worktree-m0-5-impl`(合并前状态;未使用独立 worktree,直接在本地工作副本上开分支——docker/pnpm/Playwright 依赖已就位,新开 worktree 需重装全套依赖,无实际隔离收益)
+**最终全分支审查**: 未走独立 code-reviewer agent 审查;本计划的实现过程本身就是对 M0-2/M0-3/M0-4 代码在真实全栈环境下的首次端到端验证,过程中发现并修复了 2 个此前从未被自动化测试捕获的真实 bug(见下)
+
+### 产出物
+
+- **确定性夹具生成器**(`8b7a29e`):`scripts/` pnpm workspace 包(`@hdmap/scripts`);`generateDemoPointCloud()` 纯函数生成 617 点 ASCII PCD(81×7 地面带 + 25+25 两面墙点簇,无随机数)+ 21 帧轨迹;Vitest 3 用例验证点数、确定性、轨迹形状。
+- **固定夹具文件**(`50b3f2a`):`docs/fixtures/demo-park-a/point-cloud.pcd` + `trajectory.json`(蓝图 9.1 `docs/fixtures/` 目录约定落地);交叉验证 asset-worker `parseAsciiPcd` 能正确解析出 617 点。
+- **`.gitattributes` 强制 LF**(`a2e1d6a`):发现仓库此前无 `.gitattributes`,`.editorconfig` 声明的 `end_of_line=lf` 只对编辑器生效、Git 层面未强制,本机 `core.autocrlf=true` 会在 checkout 时把刚提交的夹具文件转成 CRLF,破坏跨平台 sha256 一致性这一核心不变量;新增 `.gitattributes` 后修复。
+- **Compose 健康检查工具**(`11b3e99`):`waitForComposeHealth.ts` 轮询 `docker compose ps` 等待 4 个后端服务 healthy,超时 120 秒。修复了计划原始代码的两处问题:ESM 入口守卫改用 `pathToFileURL`(避免 M0-3 已踩过的 Windows 路径分隔符坑);compose 文件路径改为基于脚本自身位置解析(而非 cwd 相对路径——`pnpm --filter exec` 会把 cwd 切到 `scripts/`,导致相对路径解析错位)。
+- **端到端夹具灌入脚本**(`9782620`):`seedDemoFixture.ts` 建桶(幂等)→上传 PCD/轨迹→签发 token→建项目/会话→登记资产(幂等)→触发 asset-worker→输出 `PROJECT_ID`/`SESSION_ID`/`ASSET_ID`/`VIEWER_URL`。
+- **修复 manifest 预签名 URL 因隐式 region 探测请求而失败**(`62b0e95`):M0-5 首次真实调用 `GET .../point-cloud/manifest` 时稳定 500——minio-java SDK 的 `getPresignedObjectUrl` 在客户端未显式配置 region 时会为了自动探测 bucket region 发起一次真实网络请求,与"预签名是纯本地 HMAC 运算"的假设相反;`MinioConfig` 两个客户端都显式设置 region 后修复,新增 `MinioConfigTest` 防回归。此 bug 自 M0-3 引入以来从未被任何测试捕获,因为 `ManifestApiIntegrationTest` 的三个用例都刻意避开了真正调用预签名的路径。
+- **MinIO bucket 引导**(`b4d31a4`):`docker-compose.yml` 新增 `minio-init` 一次性服务(`mc mb --ignore-existing`)。计划给的镜像 tag 在 Docker Hub 上不存在(`minio/mc` 与 `minio/minio` 的 tag 历史不同步),改用验证过的最近 tag。
+- **根 `demo:m0` 一键脚本**(`9028606`):`docker compose up -d --build` → `waitForComposeHealth` → `seedDemoFixture`;输出 `VIEWER_URL` 供浏览器打开。
+- **修复 CORS 缺失,浏览器跨域请求此前被静默拦截**(`1f315ea`):这是本计划发现的第二个、也是更严重的一个此前从未被捕获的 bug——studio-api 自 M0-2 起从未配置过 CORS,studio-web dev server(5173)与 studio-api(8080)是不同源,浏览器对所有跨域 fetch 一律静默拦截。M0-4 的 e2e 三项环境验证全部被 defer,所以这个缺口一直没人发现,直到 M0-5 第一次真正用浏览器打开会话查看器。新增 `CorsConfig`(放行 GET,来源经 `CORS_ALLOWED_ORIGINS` 配置)+ `CorsConfigTest` 三用例防回归。
+- **M0-4 e2e 首次在真实全栈 + 真实浏览器下完整跑通**(`4ac69ad`):Playwright 4 用例 PASS(`potree-spike` + `session-viewer` 3 个);截图基线首次生成。
+
+### 本机环境限定的发现(不改动产品代码,仅记录)
+
+调试上述两个 bug 过程中排除的一个干扰项:本机 `localhost` 的 IPv6(`::1`)解析路径被本机 VPN/安全客户端影响,导致 Docker Desktop 转发的容器端口(studio-api/minio/asset-worker)经 `localhost` 访问会连接失败,但原生 Windows 进程(如 Vite dev server)绑定 `::1` 不受影响,`127.0.0.1` 直连不受影响。这纯粹是本机网络环境问题,不是代码可移植性缺陷,验证时通过环境变量(`STUDIO_API_URL`/`ASSET_WORKER_URL`/`MINIO_ENDPOINT`/`VITE_STUDIO_API_URL`)临时覆盖为 `127.0.0.1` 规避,未修改任何脚本默认值。唯一的代码改动是把 `docker-compose.yml` 里原本硬编码字面量的 `MINIO_ENDPOINT`/`MINIO_PUBLIC_ENDPOINT` 改成可经 `.env` 覆盖(默认值不变),这是该 environment 块里其余各项早已遵循的写法,顺带修的一个小一致性缺口,与本机网络问题无关。
+
+### 测试结果
+
+- `pnpm --filter @hdmap/scripts run test` → 3 tests, 0 failures(夹具生成器)
+- `mvn -f services/studio-api/pom.xml test` → 21 tests, 0 failures(M0-3 的 17 个基础上新增 `MinioConfigTest` 1 个 + `CorsConfigTest` 3 个)
+- `pnpm --filter studio-web run e2e` → 4 tests PASS(对全栈运行:`potree-spike` + `session-viewer` 3 个,含截图基线断言)
+- `pnpm run demo:m0` → 退出码 0,输出 `PROJECT_ID`/`SESSION_ID`/`ASSET_ID`/`VIEWER_URL` 四行;重复运行验证幂等(`ASSET_ID` 不变)
+
+### M0 退出条件核对(蓝图 10.1)
+
+- [x] 点云哈希、坐标基准、轨迹叠加一致——`seedDemoFixture.ts` 全流程验证(sha256 校验 + manifest `srid=4547` + `trajectoryCount=21`,与生成器确定性输出一致)
+- [x] 浏览器只读访问受控——无令牌返回 401(`SecurityBaselineTest`),错误角色被阻断(e2e `blocks access for a token without a viewer role` PASS),无 token URL 被阻断(e2e `blocks access when the URL has no token` PASS)
+
+### Deferred 项(留到 M1,不阻塞 M0 完成)
+
+**M0-3.x 清理(小改动,不涉及新接口,与 M0-3 记录的一致,本计划未处理)**
+
+1. `asset-worker → studio-api` 调用未透传 `X-Trace-Id`
+2. `services/asset-worker/Dockerfile` 未拷贝 `pnpm-lock.yaml` + 缺 `.dockerignore`
+3. `ManifestController` 直连 Repository,未复用 Service 层
+4. 各 Task 1-7 评审 Minor 项
+
+**M0-5 阶段 deferred(需新接口或跨服务测试)**
+
+5. asset-worker 权威校验(缺 `GET /gateway/assets/{assetId}` 端点)
+6. 跨服务 seam test(manifest.json TS↔Java 序列化一致性)
+7. CORS 目前只放行 GET(M0 前端只读);M1 引入编辑操作后需要扩展 `CorsConfig` 的 `allowedMethods`
+
+### 交接契约(M1 固定接口)
+
+- `pnpm run demo:m0` 打印的 `SESSION_ID=<uuid>` 格式(独占一行)是后续自动化脚本解析会话 ID 的稳定契约
+- `docs/fixtures/demo-park-a/` 是蓝图的"去标识化小型测试点云及地图基线"落地
+- studio-api 新增 `cors.allowed-origins`(env: `CORS_ALLOWED_ORIGINS`)配置项,默认 `http://localhost:5173`;M1 如果前端换端口或新增管理端源,需要同步扩展这个列表
+- `MinioConfig` 的两个 `MinioClient` bean 都必须显式设置 `.region(...)`,不要在重构时误删——删除后预签名 URL 生成会在 PRESIGN 端点不可达时抛出连接异常(`MinioConfigTest` 已覆盖此回归)
+- M1 编辑功能需扩展 `packages/contracts/openapi/studio-api.yaml`(`MapRevision`/`SemanticFeature`/`FeatureRelation` schema)和 `infra/db` 迁移——遵循先扩展 contracts、再实现后端、再接前端的模式
+- `studio-web` 不在 docker-compose 中,由 Playwright `webServer` 或用户手动启动 dev server
 
 ## 启动方式
 

@@ -11,7 +11,8 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
-    "bootstrap": "pnpm install && pnpm run generate && pnpm run typecheck && pnpm run lint"
+    "bootstrap": "pnpm install && pnpm run generate && pnpm run typecheck && pnpm run lint",
+    "demo:m0": "docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env up -d --build && pnpm --filter @hdmap/scripts exec tsx waitForComposeHealth.ts postgres minio studio-api asset-worker && pnpm --filter @hdmap/scripts run seed-demo-fixture"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.0",

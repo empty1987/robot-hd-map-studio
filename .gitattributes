@@ -1,0 +1,5 @@
+# 与 .editorconfig 的 end_of_line = lf 保持一致:
+# 所有文本文件在仓库中统一存 LF,不受各平台 core.autocrlf 影响。
+# 尤其对 docs/fixtures/ 下的确定性夹具文件而言,这保证了同一 git blob
+# 在任何平台 checkout 后字节完全一致,sha256 不会因换行符差异而漂移。
+* text=auto eol=lf

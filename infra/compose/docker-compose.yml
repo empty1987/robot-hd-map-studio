@@ -45,8 +45,13 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
       SPRING_PROFILES_ACTIVE: dev
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-key-not-for-production-use-change-me-32bytes}
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+      # studio-web dev server 的源,浏览器跨域 fetch 需要 studio-api 显式放行。
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      # 浏览器需要能直接访问这个地址(预签名 chunk URL 里带的就是它)。默认
+      # localhost,但部分开发环境的 localhost IPv6(::1)解析路径不通(如被
+      # 某些 VPN/安全客户端劫持),可在 .env 里覆盖成 127.0.0.1 规避。
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: ${MINIO_BUCKET}
@@ -86,6 +91,24 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # 一次性服务:整栈从零启动时自动创建 MinIO bucket,避免首次 putObject
+  # 因 bucket 不存在而失败(M0-3 deferred 项 #5)。`mc mb --ignore-existing`
+  # 保证幂等,`restart: "no"` 保证不会因为退出码 0 而无限重启。
+  minio-init:
+    # 注意:minio/mc 客户端镜像的 tag 历史与 minio/minio 服务端镜像不同步,
+    # 没有完全相同日期戳的版本,取时间上最接近的一个已知存在的 tag。
+    image: minio/mc:RELEASE.2024-08-26T10-49-58Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD} &&
+      mc mb --ignore-existing local/${MINIO_BUCKET} &&
+      echo 'Bucket ${MINIO_BUCKET} ready.'
+      "
+    restart: "no"
 
 volumes:
   postgres-data:
