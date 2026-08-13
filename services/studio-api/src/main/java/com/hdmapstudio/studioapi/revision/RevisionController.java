@@ -1,8 +1,10 @@
 package com.hdmapstudio.studioapi.revision;
 
 import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
+import com.hdmapstudio.studioapi.contracts.MapRevision;
 import com.hdmapstudio.studioapi.contracts.SubmitOperationsRequest;
 import com.hdmapstudio.studioapi.contracts.SubmitOperationsResponse;
+import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -19,9 +21,13 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * RevisionModule HTTP 端点(M1-1)。
  *
- * <p>编辑相关端点统一要求 MAP_EDITOR 角色——M1 阶段"单人直接 3D 编辑"只有
- * 这一个角色能写草稿,MAP_REVIEWER/DEPLOYMENT_MANAGER/SYSTEM_WORKER 均无
- * 写权限(与 M0 GatewayModule/SessionModule 的角色矩阵一致,见蓝图 7.1)。
+ * <p>三个**写**端点(取锁/释放锁/提交操作)统一要求 MAP_EDITOR 角色——M1 阶段
+ * "单人直接 3D 编辑"只有这一个角色能写草稿,MAP_REVIEWER/DEPLOYMENT_MANAGER/
+ * SYSTEM_WORKER 均无写权限(与 M0 GatewayModule/SessionModule 的角色矩阵一致,
+ * 见蓝图 7.1)。
+ *
+ * <p>唯一的**读**端点(GET 草稿详情)角色更宽:审核、交付、Worker 都需要读取
+ * 版本号与锁状态,但都改不了草稿。
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -56,7 +62,7 @@ public class RevisionController {
     public SubmitOperationsResponse submitOperations(
             @PathVariable UUID revisionId,
             @RequestHeader("X-Lock-Token") UUID lockToken,
-            @jakarta.validation.Valid @RequestBody SubmitOperationsRequest request,
+            @Valid @RequestBody SubmitOperationsRequest request,
             Authentication authentication) {
         return revisionService.submitOperations(
                 revisionId,
@@ -70,8 +76,7 @@ public class RevisionController {
     @GetMapping("/map-revisions/{revisionId}")
     @PreAuthorize(
             "hasAnyRole('MAP_EDITOR','MAP_REVIEWER','DEPLOYMENT_MANAGER','SYSTEM_WORKER')")
-    public com.hdmapstudio.studioapi.contracts.MapRevision getRevision(
-            @PathVariable UUID revisionId) {
+    public MapRevision getRevision(@PathVariable UUID revisionId) {
         return revisionService.getRevisionOrThrow(revisionId);
     }
 }

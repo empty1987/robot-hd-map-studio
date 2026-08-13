@@ -118,6 +118,27 @@ public class SessionService {
     }
 
     /**
+     * 带行锁读取会话(RevisionModule 获取编辑锁时调用)。
+     *
+     * <p>在调用方的事务内锁住这一行 map_session,使"查草稿 → 建草稿"这段临界区
+     * 按会话串行化,避免两个编辑者同时首次抢锁时双双插入草稿、撞 UNIQUE(session_id)。
+     * 必须在 {@code @Transactional} 内调用,否则 FOR UPDATE 的锁在语句结束即释放。
+     *
+     * <p>跨模块只暴露 contracts 模型,不外泄实体(与 {@link #getSessionOrThrow} 一致)。
+     */
+    public MapSession lockSessionForUpdate(UUID sessionId) {
+        return toApiModel(
+                sessionRepository
+                        .findByIdForUpdate(sessionId)
+                        .orElseThrow(
+                                () ->
+                                        new ApiException(
+                                                ErrorCode.SESSION_NOT_FOUND,
+                                                HttpStatus.NOT_FOUND,
+                                                "会话不存在: " + sessionId)));
+    }
+
+    /**
      * 将会话状态从 ASSET_INGESTED 推进到 EDITING(RevisionModule 首次为该会话
      * 创建草稿、成功获取编辑锁时调用)。已经是 EDITING 或更晚状态时不做任何
      * 改动,保证重复调用幂等——RevisionModule 只在"发现草稿不存在、新建"这

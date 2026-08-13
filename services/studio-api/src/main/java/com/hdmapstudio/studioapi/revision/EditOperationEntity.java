@@ -18,6 +18,11 @@ import org.springframework.data.relational.core.mapping.Table;
  * 新建的实例(尚未持久化)永远是新增;只有 Spring Data JDBC 从数据库查询结果
  * 重建的实例(经由 {@link PersistenceCreator} 标注的构造器)才视为已存在。
  * 本模块从不修改已入库的操作记录(只追加),这个区分足够正确。
+ *
+ * <p><b>给 M1-2 的注意事项</b>:{@code isNew} 是 final,插入成功后**不会**翻转为
+ * false。因此 {@code saveAll(...)} 的返回实例不可以再次 {@code save()} ——那会被
+ * 当成新增再插一次,撞主键报错。要修改已入库记录,必须先从仓储查回来
+ * (走 {@link PersistenceCreator} 构造器的实例才是 isNew=false)。
  */
 @Table("edit_operation")
 public class EditOperationEntity implements Persistable<UUID> {

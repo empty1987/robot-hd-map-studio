@@ -27,7 +27,11 @@ CREATE TABLE edit_operation (
     -- 序列化成字符串。
     payload TEXT NOT NULL,
     actor_subject TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- 同一草稿内 sequence 必须唯一:sequence 由服务端"查当前最大值 +1"算出,
+    -- 万一并发保护失效(事务/行锁被误删),这个约束会让顺序错乱**响亮失败**,
+    -- 而不是静默写出两条同序号的操作把操作日志顺序搞坏。
+    UNIQUE (revision_id, sequence)
 );
 
 CREATE INDEX idx_edit_operation_revision_sequence
