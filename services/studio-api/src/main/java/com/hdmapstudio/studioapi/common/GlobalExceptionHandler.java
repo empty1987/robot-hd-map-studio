@@ -2,6 +2,7 @@ package com.hdmapstudio.studioapi.common;
 
 import com.hdmapstudio.studioapi.contracts.ApiError;
 import com.hdmapstudio.studioapi.contracts.ErrorCode;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -36,11 +38,23 @@ public class GlobalExceptionHandler {
                 .body(toBody(ex.getCode(), ex.getMessage(), ex.getDetails()));
     }
 
-    /** 参数校验失败:统一 400 + VALIDATION_ERROR。 */
+    /**
+     * 参数校验失败(Bean Validation,如 @Valid 请求体字段为空):统一 400 + VALIDATION_ERROR。
+     * 不回传 ex.getMessage() —— 它由 {@code MethodArgumentNotValidException} 拼接了
+     * 完整方法签名(含类名、包路径)与每个 FieldError 的内部错误码,同样属于内部细节泄露。
+     * 改为把失败字段名结构化写入 details.invalidFields,客户端仍能定位问题字段。
+     */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException ex) {
+        log.warn("参数校验失败: {}", ex.getMessage());
+        List<String> invalidFields =
+                ex.getFieldErrors().stream().map(FieldError::getField).toList();
         return ResponseEntity.badRequest()
-                .body(toBody(ErrorCode.VALIDATION_ERROR, ex.getMessage(), null));
+                .body(
+                        toBody(
+                                ErrorCode.VALIDATION_ERROR,
+                                "请求参数校验失败",
+                                Map.of("invalidFields", invalidFields)));
     }
 
     /**

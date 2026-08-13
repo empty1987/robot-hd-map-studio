@@ -517,7 +517,17 @@ class RevisionApiIntegrationTest {
                                 """.formatted(java.util.UUID.randomUUID())))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.traceId").isNotEmpty());
+                .andExpect(jsonPath("$.traceId").isNotEmpty())
+                // 响应体不得回传 MethodArgumentNotValidException#getMessage() 拼出的
+                // 完整方法签名(会暴露内部类名/包路径),用是否包含项目包名作为泄露的代理指标。
+                .andExpect(
+                        jsonPath("$.message")
+                                .value(
+                                        org.hamcrest.Matchers.not(
+                                                org.hamcrest.Matchers.containsString(
+                                                        "com.hdmapstudio"))))
+                // 但仍要把具体失败字段结构化回传,方便客户端定位。
+                .andExpect(jsonPath("$.details.invalidFields[0]").value("expectedVersion"));
     }
 
     @Test
