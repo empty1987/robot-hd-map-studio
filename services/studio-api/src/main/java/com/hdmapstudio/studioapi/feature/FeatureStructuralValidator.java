@@ -83,18 +83,26 @@ final class FeatureStructuralValidator {
         if (coordinates.size() != 3) {
             throw validationError("Point 坐标必须是 [x,y,z] 三元组,实际长度 " + coordinates.size());
         }
+        for (Object component : coordinates) {
+            if (!(component instanceof Number)) {
+                throw validationError("Point 坐标分量必须是数字,实际类型 " + describeType(component));
+            }
+        }
     }
 
-    /** LineString.coordinates = [[x,y,z], [x,y,z], ...],至少 2 个点。 */
+    /** LineString.coordinates = [[x,y,z], [x,y,z], ...],至少 2 个点,每个点都是合法的三元组坐标。 */
     private static void validateLineString(List<?> coordinates) {
         if (coordinates.size() < 2) {
             throw validationError("LineString 坐标点数至少为 2,实际 " + coordinates.size());
+        }
+        for (Object point : coordinates) {
+            validateCoordinatePoint(point);
         }
     }
 
     /**
      * Polygon.coordinates = [外环, 内环1, 内环2, ...],每个环是 [[x,y,z],...]。
-     * 只校验外环(coordinates.get(0)):首尾坐标相同(闭合)、点数 ≥ 4。
+     * 只校验外环(coordinates.get(0)):点数 ≥ 4、每个点都是合法的三元组坐标、首尾坐标相同(闭合)。
      */
     private static void validatePolygon(List<?> coordinates) {
         if (coordinates.isEmpty() || !(coordinates.get(0) instanceof List<?> exteriorRing)) {
@@ -103,11 +111,26 @@ final class FeatureStructuralValidator {
         if (exteriorRing.size() < 4) {
             throw validationError("Polygon 外环坐标点数至少为 4,实际 " + exteriorRing.size());
         }
+        for (Object point : exteriorRing) {
+            validateCoordinatePoint(point);
+        }
         Object first = exteriorRing.get(0);
         Object last = exteriorRing.get(exteriorRing.size() - 1);
         if (!first.equals(last)) {
             throw validationError("Polygon 外环必须闭合(首尾坐标相同)");
         }
+    }
+
+    /** 校验单个坐标点本身是不是坐标数组(而不是裸数字或其它类型),再复用 {@link #validatePoint} 校验其形状。 */
+    private static void validateCoordinatePoint(Object point) {
+        if (!(point instanceof List<?> pointCoordinates)) {
+            throw validationError("坐标点必须是 [x,y,z] 三元组数组,实际类型 " + describeType(point));
+        }
+        validatePoint(pointCoordinates);
+    }
+
+    private static String describeType(Object value) {
+        return value == null ? "null" : value.getClass().getSimpleName();
     }
 
     private static ApiException validationError(String message) {
