@@ -139,7 +139,7 @@ CREATE INDEX idx_feature_relation_revision_alive
 
 `packages/contracts/openapi/studio-api.yaml` 新增:
 
-- Schema:`SemanticFeature`(id/revisionId/featureType/geometry/properties/createdAt/updatedAt)、`FeatureRelation`(id/revisionId/relationType/fromFeatureId/toFeatureId/createdAt)、`FeatureOperationInput`(operationId/type/payload,与 `EditOperationInput` 同形状但语义收窄到本模块的 5 种 type)、`SubmitFeatureOperationsRequest`(expectedVersion/operations)、`SubmitFeatureOperationsResponse`(version/appliedCount)
+- Schema:`SemanticFeature`(id/revisionId/featureType/geometry/properties/createdAt/updatedAt)、`FeatureRelation`(id/revisionId/relationType/fromFeatureId/toFeatureId/createdAt)。**不新增**请求/响应包装类型——`POST .../feature-operations` 的请求体/响应体直接复用 M1-1 已有的 `SubmitOperationsRequest`(expectedVersion/operations)/`SubmitOperationsResponse`(version/appliedCount),`operations` 数组元素直接复用 `EditOperationInput`(operationId/type/payload)。三者形状与本模块所需完全一致(`FeatureController` 内部就是把请求体原样转发给 `RevisionService.submitOperations(...)`),没有必要为同一个形状定义第二套同名类型。
 - `ErrorCode` 新增:
   - `FEATURE_VALIDATION_ERROR`(400):结构性校验失败——必填属性缺失、几何形状非法、`UPDATE_FEATURE`/`DELETE_FEATURE`/`CREATE_RELATION` 引用的对象不存在或已被软删除、`relationType` 非法值。
   - `FEATURE_CONFLICT`(409):`CREATE_FEATURE`/`CREATE_RELATION` 的 `featureId`/`relationId` 已被另一个 `operationId` 占用(与 `LOCK_CONFLICT`/`REVISION_CONFLICT` 同属"409 = 与既有状态冲突"这一分类,风格一致)。
