@@ -700,6 +700,37 @@ class RevisionApiIntegrationTest {
     }
 
     @Test
+    void heartbeatRenewalConcurrentWithSubmitDoesNotRollBackVersion() throws Exception {
+        // C1 的同族隐患:取锁端点最后会**整行回写**草稿(含 version)。M1-4 的前端
+        // 每 15 秒心跳续期一次、每 5 秒节流提交一次,两者必然会重叠。心跳若读的是
+        // 未加锁的快照,就会把提交刚 +1 的 version 覆盖回旧值——版本号倒退,之后
+        // 所有 ETag 比较全乱。两边都加行锁后,无论谁先谁后,终值都必须是 1。
+        String sessionId =
+                SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+
+        java.util.List<Integer> statuses =
+                runConcurrently(
+                        () ->
+                                submitSingleOperation(
+                                                lock,
+                                                editorToken,
+                                                0,
+                                                java.util.UUID.randomUUID().toString())
+                                        .andReturn()
+                                        .getResponse()
+                                        .getStatus(),
+                        () -> acquireLockRaw(sessionId, editorToken).getStatus());
+
+        // 同一持有者续期永远成功;提交也没有竞争对手,两个都应当是 200。
+        org.assertj.core.api.Assertions.assertThat(statuses).containsExactly(200, 200);
+        mockMvc.perform(get("/api/v1/map-revisions/{revisionId}", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(jsonPath("$.version").value(1));
+    }
+
+    @Test
     void concurrentFirstLockAcquisitionsDoNotLeakDatabaseErrors() throws Exception {
         // C1 场景④:两个编辑者同时对一个**全新**会话抢锁。此时草稿行还不存在,
         // 无从加行锁,两边都会走"查不到 → 插入"这条路,撞 UNIQUE(session_id)。

@@ -93,7 +93,9 @@ public class RevisionService {
         }
 
         Instant now = Instant.now();
-        MapRevisionEntity entity = revisionRepository.findBySessionId(sessionId).orElse(null);
+        // 加行锁读:本方法最后会整行回写草稿。若读的是未加锁的快照,一次心跳续期
+        // 就可能把并发 submitOperations 刚 +1 的 version 覆盖回旧值(丢失更新)。
+        MapRevisionEntity entity = revisionRepository.findBySessionIdForUpdate(sessionId).orElse(null);
         boolean isNewRevision = entity == null;
 
         if (isNewRevision) {
