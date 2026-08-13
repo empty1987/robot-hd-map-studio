@@ -57,6 +57,18 @@
       <groupId>jakarta.validation</groupId>
       <artifactId>jakarta.validation-api</artifactId>
     </dependency>
+    <!--
+      Bean Validation 的实现(hibernate-validator)。此前只有 jakarta.validation-api
+      这个"接口包",classpath 上没有任何 provider,Spring 的 OptionalValidatorFactoryBean
+      会静默降级成空实现 —— 结果是生成模型上的 @NotNull 和控制器上的 @Valid 全部空转,
+      GlobalExceptionHandler 里的 MethodArgumentNotValidException 分支成了死代码。
+      M1-1 的 SubmitOperationsRequest.expectedVersion 是 Long,缺失时会在控制器拆箱成
+      long 时抛 NPE 变 500,而契约声明的是 400 —— 因此补上真正的 provider。
+    -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-annotations</artifactId>

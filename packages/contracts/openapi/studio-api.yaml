@@ -11,6 +11,123 @@ servers:
   - url: /api/v1
 
 paths:
+  /map-sessions/{sessionId}/revision/lock:
+    post:
+      operationId: acquireOrRenewRevisionLock
+      summary: 获取或续期草稿编辑锁(若会话尚无草稿则原子创建)
+      security:
+        - bearerAuth: [MAP_EDITOR]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: 锁已获取或续期
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcquireLockResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /map-revisions/{revisionId}:
+    get:
+      operationId: getMapRevision
+      summary: 读取草稿详情(版本号、锁状态)
+      security:
+        - bearerAuth:
+            [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+      responses:
+        "200":
+          description: 草稿详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapRevision"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /map-revisions/{revisionId}/lock:
+    delete:
+      operationId: releaseRevisionLock
+      summary: 释放草稿编辑锁
+      security:
+        - bearerAuth: [MAP_EDITOR]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+        - name: X-Lock-Token
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: 锁已释放
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /map-revisions/{revisionId}/operations:
+    post:
+      operationId: submitRevisionOperations
+      summary: 幂等提交一批编辑操作,整批原子应用,版本号冲突检测
+      security:
+        - bearerAuth: [MAP_EDITOR]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+        - name: X-Lock-Token
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitOperationsRequest"
+      responses:
+        "200":
+          description: 操作批次已应用(或识别为纯重试)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmitOperationsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
   /map-projects:
     post:
       operationId: createMapProject
@@ -191,6 +308,13 @@ components:
       schema:
         type: string
         format: uuid
+    RevisionId:
+      name: revisionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
 
   responses:
     BadRequest:
@@ -213,6 +337,12 @@ components:
             $ref: "#/components/schemas/ApiError"
     NotFound:
       description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Conflict:
+      description: 锁冲突(LOCK_CONFLICT)或版本冲突(REVISION_CONFLICT),见响应体 code 字段
       content:
         application/json:
           schema:
@@ -255,6 +385,9 @@ components:
         - ASSET_COORDINATE_ORIGIN_MISSING
         - ASSET_INCOMPLETE
         - MANIFEST_NOT_READY
+        - REVISION_NOT_FOUND
+        - LOCK_CONFLICT
+        - REVISION_CONFLICT
         - VALIDATION_ERROR
         - INTERNAL_ERROR
 
@@ -461,3 +594,85 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TrajectoryKeyframe"
+
+    MapRevision:
+      type: object
+      required: [id, sessionId, version, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        sessionId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        lockHolderSubject:
+          type: string
+          nullable: true
+        lockExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+        updatedAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    AcquireLockResponse:
+      type: object
+      required: [revisionId, lockToken, expiresAt, version]
+      properties:
+        revisionId:
+          type: string
+          format: uuid
+        lockToken:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          format: int64
+
+    EditOperationInput:
+      type: object
+      required: [operationId, type, payload]
+      properties:
+        operationId:
+          type: string
+          format: uuid
+        type:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+
+    SubmitOperationsRequest:
+      type: object
+      required: [expectedVersion, operations]
+      properties:
+        expectedVersion:
+          type: integer
+          format: int64
+        operations:
+          type: array
+          items:
+            $ref: "#/components/schemas/EditOperationInput"
+
+    SubmitOperationsResponse:
+      type: object
+      required: [version, appliedCount]
+      properties:
+        version:
+          type: integer
+          format: int64
+        appliedCount:
+          type: integer

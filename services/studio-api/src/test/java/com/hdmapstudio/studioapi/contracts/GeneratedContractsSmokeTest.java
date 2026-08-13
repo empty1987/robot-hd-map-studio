@@ -2,6 +2,9 @@ package com.hdmapstudio.studioapi.contracts;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
+import com.hdmapstudio.studioapi.contracts.EditOperationInput;
+import com.hdmapstudio.studioapi.contracts.MapRevision;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
@@ -40,5 +43,27 @@ class GeneratedContractsSmokeTest {
 
         assertThat(asset.getSha256()).hasSize(64);
         assertThat(asset.getOrigin().getSrid()).isEqualTo(4547);
+    }
+
+    @Test
+    void mapRevisionCarriesVersionForOptimisticConcurrency() {
+        MapRevision revision = new MapRevision();
+        revision.setVersion(0L);
+        revision.setLockHolderSubject(null);
+
+        // AcquireLockResponse 是独立顶层类型,不是 MapRevision 的字段子集——
+        // 获取锁时前端还不知道 revisionId,只能从这个响应里第一次拿到。
+        AcquireLockResponse lockResponse = new AcquireLockResponse();
+        lockResponse.setVersion(0L);
+
+        // EditOperationInput.payload 生成为 Map<String, Object>(与 ApiError.details
+        // 用的自由格式对象是同一种 openapi-generator 映射方式)。
+        EditOperationInput operation = new EditOperationInput();
+        operation.setType("NOOP");
+        operation.setPayload(java.util.Map.of("k", "v"));
+
+        assertThat(revision.getVersion()).isEqualTo(0L);
+        assertThat(lockResponse.getVersion()).isEqualTo(0L);
+        assertThat(operation.getPayload()).containsEntry("k", "v");
     }
 }

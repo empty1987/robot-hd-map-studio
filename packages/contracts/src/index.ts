@@ -20,3 +20,10 @@ export type CreateMapProjectRequest =
   components["schemas"]["CreateMapProjectRequest"];
 export type CreateMapSessionRequest =
   components["schemas"]["CreateMapSessionRequest"];
+export type MapRevision = components["schemas"]["MapRevision"];
+export type AcquireLockResponse = components["schemas"]["AcquireLockResponse"];
+export type EditOperationInput = components["schemas"]["EditOperationInput"];
+export type SubmitOperationsRequest =
+  components["schemas"]["SubmitOperationsRequest"];
+export type SubmitOperationsResponse =
+  components["schemas"]["SubmitOperationsResponse"];
