@@ -25,7 +25,8 @@ import org.springframework.test.web.servlet.MockMvc;
  * <p>覆盖四种场景:
  * <ol>
  *   <li>SESSION_NOT_FOUND:sessionId 不存在 → 404 + SESSION_NOT_FOUND;</li>
- *   <li>ASSET_COORDINATE_ORIGIN_MISSING:origin 缺失/srid=0 → 400 + ASSET_COORDINATE_ORIGIN_MISSING;</li>
+ *   <li>ASSET_COORDINATE_ORIGIN_MISSING:origin 给全但 srid=0 → 400 + ASSET_COORDINATE_ORIGIN_MISSING;</li>
+ *   <li>origin 字段整体缺失 → 被 Bean Validation 拦在服务之前,400 + VALIDATION_ERROR;</li>
  *   <li>幂等登记:同 sha256 + 同坐标 → 返回同一 asset id,且会话 pointCloudAssetId 被绑定;</li>
  *   <li>ASSET_HASH_MISMATCH:同 sha256 + 不同坐标 → 400 + ASSET_HASH_MISMATCH。</li>
  * </ol>
@@ -69,7 +70,10 @@ class AssetApiIntegrationTest {
     }
 
     @Test
-    void registerAssetWithMissingOriginReturns400() throws Exception {
+    void registerAssetWithZeroSridReturnsCoordinateOriginMissing() throws Exception {
+        // srid=0 表示"坐标基准没填",是 AssetService 的领域校验(不是字段缺失),
+        // 所以 origin 对象要给全——否则会先被 Bean Validation 的 @NotNull 拦下,
+        // 测不到这条领域分支。两条路径分别由本用例和下一个用例覆盖。
         String sessionId = createSessionFixture();
         mockMvc.perform(post("/api/v1/gateway/assets")
                         .header("Authorization", "Bearer " + gatewayToken())
@@ -77,10 +81,30 @@ class AssetApiIntegrationTest {
                         .content("""
                                 {"sessionId":"%s","sha256":"%s",
                                  "rawUri":"s3://raw/1.pcd","srid":0,
+                                 "origin":{"srid":0,"x":0,"y":0,"z":0},
                                  "capturedAt":"2026-08-06T00:00:00Z"}
                                 """.formatted(sessionId, "b".repeat(64))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ASSET_COORDINATE_ORIGIN_MISSING"));
+    }
+
+    @Test
+    void registerAssetWithOriginFieldAbsentIsRejectedByBeanValidation() throws Exception {
+        // 契约里 origin 是必填字段。加上 Bean Validation provider 之后,整个字段缺失
+        // 会在进入 AssetService 之前就被挡住,返回 400 + VALIDATION_ERROR。
+        // (在补上 provider 之前,@Valid 是空转的,这条路径根本不存在。)
+        String sessionId = createSessionFixture();
+        mockMvc.perform(post("/api/v1/gateway/assets")
+                        .header("Authorization", "Bearer " + gatewayToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sessionId":"%s","sha256":"%s",
+                                 "rawUri":"s3://raw/1.pcd","srid":4547,
+                                 "capturedAt":"2026-08-06T00:00:00Z"}
+                                """.formatted(sessionId, "b".repeat(64))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
     }
 
     @Test
