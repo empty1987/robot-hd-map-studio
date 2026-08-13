@@ -128,6 +128,94 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /map-revisions/{revisionId}/feature-operations:
+    post:
+      operationId: submitFeatureOperations
+      summary: 幂等提交一批语义对象/关系编辑操作,整批原子应用
+      security:
+        - bearerAuth: [MAP_EDITOR]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+        - name: X-Lock-Token
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitOperationsRequest"
+      responses:
+        "200":
+          description: 操作批次已应用(或识别为纯重试)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmitOperationsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /map-revisions/{revisionId}/features:
+    get:
+      operationId: listSemanticFeatures
+      summary: 列出草稿下全部存活语义对象
+      security:
+        - bearerAuth:
+            [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+      responses:
+        "200":
+          description: 语义对象列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SemanticFeature"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /map-revisions/{revisionId}/relations:
+    get:
+      operationId: listFeatureRelations
+      summary: 列出草稿下全部存活对象关系
+      security:
+        - bearerAuth:
+            [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+      responses:
+        "200":
+          description: 关系列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/FeatureRelation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /map-projects:
     post:
       operationId: createMapProject
@@ -388,6 +476,8 @@ components:
         - REVISION_NOT_FOUND
         - LOCK_CONFLICT
         - REVISION_CONFLICT
+        - FEATURE_VALIDATION_ERROR
+        - FEATURE_CONFLICT
         - VALIDATION_ERROR
         - INTERNAL_ERROR
 
@@ -676,3 +766,61 @@ components:
           format: int64
         appliedCount:
           type: integer
+
+    SemanticFeature:
+      type: object
+      required: [id, revisionId, featureType, geometry, properties, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        revisionId:
+          type: string
+          format: uuid
+          readOnly: true
+        featureType:
+          type: string
+          description: "CHANNEL / ZONE / WAYPOINT / DOCK / FACILITY"
+        geometry:
+          type: object
+          additionalProperties: true
+          description: GeoJSON Geometry(LineString/Polygon/Point,坐标含 Z)
+        properties:
+          type: object
+          additionalProperties: true
+          description: 按 featureType 有不同必填键,见蓝图 4.2
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+        updatedAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    FeatureRelation:
+      type: object
+      required: [id, revisionId, relationType, fromFeatureId, toFeatureId, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        revisionId:
+          type: string
+          format: uuid
+          readOnly: true
+        relationType:
+          type: string
+          description: "CONNECTS / BELONGS_TO / APPLIES_RULE / ASSOCIATED_TASK"
+        fromFeatureId:
+          type: string
+          format: uuid
+        toFeatureId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true

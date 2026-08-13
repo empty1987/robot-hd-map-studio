@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
 import com.hdmapstudio.studioapi.contracts.EditOperationInput;
+import com.hdmapstudio.studioapi.contracts.FeatureRelation;
 import com.hdmapstudio.studioapi.contracts.MapRevision;
+import com.hdmapstudio.studioapi.contracts.SemanticFeature;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
@@ -65,5 +67,25 @@ class GeneratedContractsSmokeTest {
         assertThat(revision.getVersion()).isEqualTo(0L);
         assertThat(lockResponse.getVersion()).isEqualTo(0L);
         assertThat(operation.getPayload()).containsEntry("k", "v");
+    }
+
+    @Test
+    void semanticFeatureAndFeatureRelationCarryFreeFormGeometryAndProperties() {
+        // geometry/properties 生成为 Map<String, Object>,与 EditOperationInput.payload
+        // 同一种 openapi-generator 自由格式对象映射方式——FeatureModule 在 Java 代码里
+        // 做结构性校验,契约层不限定具体子类型的字段形状。
+        SemanticFeature feature = new SemanticFeature();
+        feature.setFeatureType("CHANNEL");
+        feature.setGeometry(java.util.Map.of("type", "LineString"));
+        feature.setProperties(java.util.Map.of("widthMeters", 2.5));
+
+        FeatureRelation relation = new FeatureRelation();
+        relation.setRelationType("CONNECTS");
+        relation.setFromFeatureId(java.util.UUID.randomUUID());
+        relation.setToFeatureId(java.util.UUID.randomUUID());
+
+        assertThat(feature.getGeometry()).containsEntry("type", "LineString");
+        assertThat(feature.getProperties()).containsEntry("widthMeters", 2.5);
+        assertThat(relation.getFromFeatureId()).isNotEqualTo(relation.getToFeatureId());
     }
 }

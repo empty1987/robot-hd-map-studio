@@ -27,3 +27,5 @@ export type SubmitOperationsRequest =
   components["schemas"]["SubmitOperationsRequest"];
 export type SubmitOperationsResponse =
   components["schemas"]["SubmitOperationsResponse"];
+export type SemanticFeature = components["schemas"]["SemanticFeature"];
+export type FeatureRelation = components["schemas"]["FeatureRelation"];
