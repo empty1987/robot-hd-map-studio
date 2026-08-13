@@ -1,11 +1,15 @@
 package com.hdmapstudio.studioapi.feature;
 
+import com.hdmapstudio.studioapi.contracts.FeatureRelation;
+import com.hdmapstudio.studioapi.contracts.SemanticFeature;
 import com.hdmapstudio.studioapi.contracts.SubmitOperationsRequest;
 import com.hdmapstudio.studioapi.contracts.SubmitOperationsResponse;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -41,18 +45,16 @@ public class FeatureController {
     }
 
     /** 列出草稿下全部存活语义对象。 */
-    @org.springframework.web.bind.annotation.GetMapping("/map-revisions/{revisionId}/features")
+    @GetMapping("/map-revisions/{revisionId}/features")
     @PreAuthorize("hasAnyRole('MAP_EDITOR','MAP_REVIEWER','DEPLOYMENT_MANAGER','SYSTEM_WORKER')")
-    public java.util.List<com.hdmapstudio.studioapi.contracts.SemanticFeature> listFeatures(
-            @PathVariable UUID revisionId) {
+    public List<SemanticFeature> listFeatures(@PathVariable UUID revisionId) {
         return featureService.listFeatures(revisionId);
     }
 
     /** 列出草稿下全部存活对象关系。 */
-    @org.springframework.web.bind.annotation.GetMapping("/map-revisions/{revisionId}/relations")
+    @GetMapping("/map-revisions/{revisionId}/relations")
     @PreAuthorize("hasAnyRole('MAP_EDITOR','MAP_REVIEWER','DEPLOYMENT_MANAGER','SYSTEM_WORKER')")
-    public java.util.List<com.hdmapstudio.studioapi.contracts.FeatureRelation> listRelations(
-            @PathVariable UUID revisionId) {
+    public List<FeatureRelation> listRelations(@PathVariable UUID revisionId) {
         return featureService.listRelations(revisionId);
     }
 }

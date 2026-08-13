@@ -11,7 +11,9 @@
 | M0-3 | asset-worker(点云哈希、分块、LOD manifest) | ✅ 完成(终审后 4 项 Important 已修复,其余 Important/Minor 延期 M0-3.x 清理或 M0-5) |
 | M0-4 | Web 前端只读 3D 点云/轨迹浏览器 | ✅ 完成(SDD 11 任务,49 Vitest 通过,e2e 用例代码已写,3 项环境验证延后) |
 | M0-5 | 端到端夹具、演示、文档收尾 | ✅ 完成(demo:m0 一键打通,e2e 4/4 PASS,M0 退出条件已验证) |
-| M1 | 单人直接 3D 编辑:编辑锁、幂等操作、工具、自动保存 | 🔒 锁定(M0 完成后启动) |
+| M1-1 | 编辑协议地基(RevisionModule):草稿、编辑锁、幂等操作批次、版本冲突检测 | ✅ 完成(锁获取/续期/释放、操作批次幂等提交、ETag/版本冲突检测、草稿读取端点) |
+| M1-2 | 语义对象后端(FeatureModule) | ✅ 完成(批次提交/结构性校验/软删除级联/幂等冲突判定/查询端点,单元测试 25 + 集成测试 13) |
+| M1-3/M1-4 | 三维拾取、编辑工具与保存队列(前端) | 🔒 锁定(M1-2 完成后启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -261,6 +263,57 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 
 1. **`demo:m0` 夹具触发八叉树单层子节点上限崩溃**(`e8136c0`):默认 10 米分块格网配上这份夹具的几何形状切出 10 个 chunk,超过 `buildOctreeGeometry` 的 8 子节点硬上限,点云和轨迹完全不渲染。改用 20 米格网(6 个 chunk),新增 `demoFixtureChunking.test.ts` 交叉验证真实生成器 + 真实分块算法的产出不超限。**多层八叉树分组本身仍未实现**,留给 M1 或后续 M0 补丁。
 2. **点云散点自 M0-4 起从未真正可见过**(`13943d8`):修完 1 之后依然只看到坐标轴和轨迹线。排查 `@pnext/three-loader` 打包源码确认 `PointCloudOctree.minNodePixelSize` 默认 200px——节点投影小于这个阈值就被静默剔除,不报错。这是给真实多分辨率八叉树设计的 LOD 逻辑,但我们手搭的单层八叉树每个叶子都是不可再细分的终态数据,几乎总会被剔除。修复:构造后显式设 `minNodePixelSize = 0`。用两份不同尺度的夹具(M0-5 演示夹具 + M0-4 e2e 小夹具)分别验证,确认是普适性 bug。**Playwright 截图 diff 的 5% 容差对这类"点太少太小"的问题不敏感**,导致这个 bug 能在"e2e 全绿"状态下存在了整个 M0-4 阶段——这个测试容差本身的问题记录在案,未在本次修复。
+
+## M1-1:编辑协议地基(RevisionModule)
+
+**提交范围**: `b872576..6098f9d`(13 次提交)
+**分支**: `worktree-m1-1-impl`(合并前状态)
+**说明**: 本节为补记——实现完成时未同步更新本文件,在 M1-2 收尾时一并补上。
+
+### 产出物
+
+- **Contracts 扩展**(`fd2af29`):`MapRevision`/`EditOperationInput`/`SubmitOperationsRequest`/`SubmitOperationsResponse` schema,`LOCK_CONFLICT`/`REVISION_CONFLICT` 错误码。
+- **V2 迁移**(`da78243`):`map_revision`(草稿、版本号、锁令牌、锁持有者、锁到期时间)+ `edit_operation`(审计日志,`operationId` 唯一约束支撑幂等)。
+- **RevisionService**:编辑锁获取/心跳续期/释放(`af11f3d`/`50cc8ac`),操作批次幂等提交与版本冲突检测(`ee8e402`),草稿读取端点(`6ad9dfe`)。
+- **健壮性修复**:启用 Bean Validation + 异常兜底(`c586f81`);写路径补事务与行锁,草稿必须绑定点云资产(`7bb6059`);取锁路径同样加草稿行锁,防止心跳续期把版本号覆盖回旧值(`b537bc5`);校验异常不再向客户端回传内部类名/包路径(`6098f9d`)。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test -Dtest=RevisionApiIntegrationTest` → 32 tests, 0 failures
+- `mvn -f services/studio-api/pom.xml test` → 全量通过,无回归
+
+### 交接契约(M1-2 固定接口)
+
+- `RevisionService.submitOperations` 是唯一的锁/版本校验与 `edit_operation` 审计写入入口,`FeatureModule` 复用它而不重新实现。
+- `map_revision.version` 是乐观并发的唯一事实来源,`expectedVersion` 不匹配一律返回 `REVISION_CONFLICT`,不做静默合并。
+- 编辑锁令牌通过 `X-Lock-Token` 请求头传递,不写入任何持久化前端存储。
+
+## M1-2:语义对象后端(FeatureModule)
+
+**提交范围**: `0396623..PENDING`(7 次提交)
+**分支**: `m1-2-feature-module`(合并前状态)
+
+### 产出物
+
+- **Contracts 扩展**:`SemanticFeature`/`FeatureRelation` schema;`FEATURE_VALIDATION_ERROR`/`FEATURE_CONFLICT` 错误码;3 个新路径(批次提交/列出对象/列出关系),批次提交复用 M1-1 已有的 `SubmitOperationsRequest`/`SubmitOperationsResponse`/`EditOperationInput`,不新增重复类型。
+- **V3 迁移**:`semantic_feature`(单表多态,覆盖蓝图 4.2 五类对象)+ `feature_relation`(关系域)。
+- **Payload 解析与结构性校验器**:纯函数,不依赖 Spring 容器,25 个单元测试覆盖五类对象的必填属性/几何形状规则。
+- **FeatureService 写路径**:复用 M1-1 已合并的 `RevisionService.submitOperations` 做锁/版本校验,不修改其代码;创建操作按 `created_by_operation_id` 区分"真重试"(静默成功)与"ID 冲突"(409 `FEATURE_CONFLICT`);`DELETE_FEATURE` 级联软删除引用它的存活关系。
+- **查询端点**:列出草稿下存活对象/关系,跨草稿隔离。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test -Dtest=FeatureOperationPayloadParserTest,FeatureStructuralValidatorTest` → 25 tests, 0 failures(纯单元测试)
+- `mvn -f services/studio-api/pom.xml test -Dtest=FeatureApiIntegrationTest` → 13 tests, 0 failures(集成测试:结构性校验、幂等重放、ID 冲突、级联软删除、跨草稿隔离、原子性、锁/版本集成)
+- `mvn -f services/studio-api/pom.xml test` → 全量通过,无回归(97 tests)
+- `pnpm run bootstrap` → 退出码 0
+
+### 交接契约(M1-3/M1-4/M2 固定接口)
+
+- `FeatureService` 的公开方法(`submitFeatureOperations`/`listFeatures`/`listRelations`)是后续前端与 M2 `ValidationModule` 读取当前草稿语义对象状态的唯一入口。
+- `edit_operation.type` 新增 5 个取值:`CREATE_FEATURE`/`UPDATE_FEATURE`/`DELETE_FEATURE`/`CREATE_RELATION`/`DELETE_RELATION`。
+- `semantic_feature`/`feature_relation` 的 `geometry`/`properties` 是 `TEXT` 列存 JSON 字符串;M2 引入 PostGIS 空间查询能力时新增 `geometry`/`jsonb` 类型列并做一次性回填迁移,不是破坏性变更。
+- `created_by_operation_id` 只用于创建操作的重试/冲突判定,不是通用审计字段——完整审计轨迹在 `edit_operation` 表。
 
 ## 启动方式
 

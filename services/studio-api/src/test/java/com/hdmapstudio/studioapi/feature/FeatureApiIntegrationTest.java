@@ -35,6 +35,7 @@ class FeatureApiIntegrationTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private JwtService jwtService;
     @Autowired private ObjectMapper objectMapper;
+    @Autowired private SemanticFeatureRepository featureRepository;
 
     @Test
     void creatingChannelWithValidPayloadSucceedsAndIsQueryable() throws Exception {
@@ -453,6 +454,77 @@ class FeatureApiIntegrationTest {
                                 """.formatted(UUID.randomUUID(), UUID.randomUUID(), featureA, featureB)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("FEATURE_VALIDATION_ERROR"));
+    }
+
+    @Test
+    void deletedFeatureIsExcludedFromListingButRowStillExistsWithDeletedAtSet() throws Exception {
+        String sessionId = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lock = acquireLock(sessionId, editorToken);
+        UUID featureId = UUID.randomUUID();
+
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/feature-operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedVersion":0,"operations":[
+                                  {"operationId":"%s","type":"CREATE_FEATURE","payload":{
+                                    "featureId":"%s","featureType":"DOCK",
+                                    "geometry":{"type":"Point","coordinates":[0,0,0]},
+                                    "properties":{"dockType":"CHARGING","headingDeg":0,"clearanceMeters":1}
+                                  }}
+                                ]}
+                                """.formatted(UUID.randomUUID(), featureId)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/feature-operations", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lock.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedVersion":1,"operations":[
+                                  {"operationId":"%s","type":"DELETE_FEATURE","payload":{"featureId":"%s"}}
+                                ]}
+                                """.formatted(UUID.randomUUID(), featureId)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/map-revisions/{revisionId}/features", lock.revisionId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(jsonPath("$").isEmpty());
+
+        // 光凭 API 查不到不足以证明"软删除"而非"物理删除"——直接查仓储确认
+        // 物理记录仍在、deleted_at 确实被打上了时间戳。
+        SemanticFeatureEntity entity = featureRepository.findById(featureId).orElseThrow();
+        org.assertj.core.api.Assertions.assertThat(entity.getDeletedAt()).isNotNull();
+    }
+
+    @Test
+    void featuresInOneRevisionAreNotVisibleFromAnotherRevision() throws Exception {
+        String sessionA = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
+        String sessionB = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        var lockA = acquireLock(sessionA, editorToken);
+        var lockB = acquireLock(sessionB, editorToken);
+
+        mockMvc.perform(post("/api/v1/map-revisions/{revisionId}/feature-operations", lockA.revisionId)
+                        .header("Authorization", "Bearer " + editorToken)
+                        .header("X-Lock-Token", lockA.lockToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedVersion":0,"operations":[
+                                  {"operationId":"%s","type":"CREATE_FEATURE","payload":{
+                                    "featureId":"%s","featureType":"FACILITY",
+                                    "geometry":{"type":"LineString","coordinates":[[0,0,0],[1,0,0]]},
+                                    "properties":{"facilityType":"STOP_LINE","riskLevel":"LOW"}
+                                  }}
+                                ]}
+                                """.formatted(UUID.randomUUID(), UUID.randomUUID())))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/map-revisions/{revisionId}/features", lockB.revisionId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(jsonPath("$").isEmpty());
     }
 
     /** 测试内部小工具:获取锁并把 revisionId/lockToken 一起返回。 */

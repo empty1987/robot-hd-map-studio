@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hdmapstudio.studioapi.common.ApiException;
 import com.hdmapstudio.studioapi.contracts.EditOperationInput;
 import com.hdmapstudio.studioapi.contracts.ErrorCode;
+import com.hdmapstudio.studioapi.contracts.FeatureRelation;
 import com.hdmapstudio.studioapi.contracts.SemanticFeature;
 import com.hdmapstudio.studioapi.contracts.SubmitOperationsResponse;
 import com.hdmapstudio.studioapi.feature.FeatureOperationPayloads.CreateFeature;
@@ -205,7 +206,7 @@ public class FeatureService {
         }
     }
 
-    public java.util.List<SemanticFeature> listFeatures(UUID revisionId) {
+    public List<SemanticFeature> listFeatures(UUID revisionId) {
         revisionService.getRevisionOrThrow(revisionId); // 校验 revisionId 存在,否则抛 404
         return featureRepository.findByRevisionIdAndDeletedAtIsNull(revisionId).stream()
                 .map(this::toApiModel)
@@ -233,15 +234,15 @@ public class FeatureService {
         }
     }
 
-    public java.util.List<com.hdmapstudio.studioapi.contracts.FeatureRelation> listRelations(UUID revisionId) {
+    public List<FeatureRelation> listRelations(UUID revisionId) {
         revisionService.getRevisionOrThrow(revisionId);
         return relationRepository.findByRevisionIdAndDeletedAtIsNull(revisionId).stream()
                 .map(this::toApiModel)
                 .toList();
     }
 
-    private com.hdmapstudio.studioapi.contracts.FeatureRelation toApiModel(FeatureRelationEntity entity) {
-        var model = new com.hdmapstudio.studioapi.contracts.FeatureRelation();
+    private FeatureRelation toApiModel(FeatureRelationEntity entity) {
+        var model = new FeatureRelation();
         model.setId(entity.getId());
         model.setRevisionId(entity.getRevisionId());
         model.setRelationType(entity.getRelationType());
