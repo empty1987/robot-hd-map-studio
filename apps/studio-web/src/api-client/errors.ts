@@ -41,6 +41,14 @@ export function describeApiError(error: ApiClientError): string {
       return "点云资产信息不完整";
     case "MANIFEST_NOT_READY":
       return "点云正在处理中";
+    case "LOCK_CONFLICT":
+      return "编辑锁被占用,已切换为只读模式";
+    case "REVISION_CONFLICT":
+      return "草稿已被更新,正在同步最新版本";
+    case "FEATURE_VALIDATION_ERROR":
+      return "对象属性或几何不合法,请检查后重新提交";
+    case "FEATURE_CONFLICT":
+      return "对象 ID 冲突,请刷新页面后重试";
     case "VALIDATION_ERROR":
       return "请求参数校验失败";
     case "INTERNAL_ERROR":
