@@ -53,6 +53,18 @@ let client: ApiClient | null = null;
 let currentSessionId: string | null = null;
 let networkErrorAttempt = 0;
 
+/**
+ * "世代"计数器:每次 initialize()/teardown() 都会推进它。saveScheduler/heartbeatScheduler 的
+ * cancel() 只能取消"尚未触发"的定时器,取消不了已经发出、还在等待响应的网络请求
+ * (acquireOrRenewLock/submitFeatureOperations/getRevision/listFeatures)。如果这些请求在
+ * teardown() 之后才 resolve/reject,它们的延续(await 之后的代码)绝不能再往 Zustand state 里
+ * 写东西,也绝不能再重新武装任何定时器——否则旧会话的残留数据或心跳会污染/复活到新会话里。
+ * 每个可能跨 await 存活的函数在进入时记录 `const myGeneration = generation`,每次 await 之后、
+ * 每次 set()/重新调度之前都检查 `generation === myGeneration`,不相等就直接放弃,当作这次调用
+ * 从未发生过。
+ */
+let generation = 0;
+
 export const useRevisionStore = create<RevisionStore>((set, get) => {
   function scheduleHeartbeat() {
     heartbeatScheduler.schedule(() => {
@@ -61,14 +73,25 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
   }
 
   async function renewLock() {
+    const myGeneration = generation;
     if (!client || !currentSessionId || get().lockState !== "held") {
       return;
     }
+    const activeClient = client;
+    const activeSessionId = currentSessionId;
     try {
-      const response = await acquireOrRenewLock(client, currentSessionId);
+      const response = await acquireOrRenewLock(activeClient, activeSessionId);
+      // 等待期间 teardown()/新一轮 initialize() 已经发生:这次续期已经过期,
+      // 不能覆盖新会话的状态,也不能重新武装心跳定时器。
+      if (generation !== myGeneration) {
+        return;
+      }
       set(withLockAcquired(get(), response));
       scheduleHeartbeat();
     } catch (error) {
+      if (generation !== myGeneration) {
+        return;
+      }
       if (
         error instanceof ApiClientError &&
         (error.code === "LOCK_CONFLICT" || error.code === "FORBIDDEN")
@@ -88,6 +111,7 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
   }
 
   async function flush() {
+    const myGeneration = generation;
     const state = get();
     if (
       !client ||
@@ -103,14 +127,25 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       return;
     }
 
+    const activeClient = client;
     const operationIds = submittable.map((op) => op.operationId);
     set(withSaveStarted(get()));
 
     try {
-      const response = await submitFeatureOperations(client, state.revisionId, state.lockToken, {
-        expectedVersion: state.version,
-        operations: submittable,
-      });
+      const response = await submitFeatureOperations(
+        activeClient,
+        state.revisionId,
+        state.lockToken,
+        {
+          expectedVersion: state.version,
+          operations: submittable,
+        },
+      );
+      // 等待期间当前会话已经被 teardown()/替换:这批提交结果已经跟当前 state 无关,
+      // 直接丢弃,不写入、也不基于它安排下一轮节流。
+      if (generation !== myGeneration) {
+        return;
+      }
       networkErrorAttempt = 0;
       set(withSaveSucceeded(get(), response, operationIds));
       if (selectSubmittableOperations(get()).length > 0) {
@@ -118,10 +153,13 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       }
       return;
     } catch (error) {
+      if (generation !== myGeneration) {
+        return;
+      }
       if (!(error instanceof ApiClientError)) {
         throw error;
       }
-      await handleFlushError(error, state.revisionId, operationIds);
+      await handleFlushError(error, state.revisionId, operationIds, myGeneration);
     }
   }
 
@@ -129,16 +167,25 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
     error: ApiClientError,
     revisionId: string,
     operationIds: string[],
+    myGeneration: number,
   ) {
     if (error.code === "LOCK_CONFLICT") {
       if (!client || !currentSessionId) {
         return;
       }
+      const activeClient = client;
+      const activeSessionId = currentSessionId;
       try {
-        const lockResponse = await acquireOrRenewLock(client, currentSessionId);
+        const lockResponse = await acquireOrRenewLock(activeClient, activeSessionId);
+        if (generation !== myGeneration) {
+          return;
+        }
         set(withLockAcquired(get(), lockResponse));
         scheduleFlush(SAVE_THROTTLE_MS);
       } catch {
+        if (generation !== myGeneration) {
+          return;
+        }
         set(withLockLost(get(), "编辑锁已丢失,以下修改未保存"));
       }
       return;
@@ -148,10 +195,14 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       if (!client) {
         return;
       }
+      const activeClient = client;
       const [revision, features] = await Promise.all([
-        getRevision(client, revisionId),
-        listFeatures(client, revisionId),
+        getRevision(activeClient, revisionId),
+        listFeatures(activeClient, revisionId),
       ]);
+      if (generation !== myGeneration) {
+        return;
+      }
       set(withRevisionRefreshed(get(), revision, features));
       scheduleFlush(SAVE_THROTTLE_MS);
       return;
@@ -172,6 +223,9 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
     ...initialRevisionState,
 
     async initialize(sessionId, token) {
+      // 每次 initialize() 都推进世代:即使调用方忘了先 teardown() 就连续 initialize()
+      // 两次,前一次调用的延续也会因为世代不匹配而作废,不会污染这一次的状态。
+      const myGeneration = (generation += 1);
       client = new ApiClient({ token });
       currentSessionId = sessionId;
       networkErrorAttempt = 0;
@@ -179,11 +233,20 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
 
       try {
         const lockResponse = await acquireOrRenewLock(client, sessionId);
+        if (generation !== myGeneration) {
+          return;
+        }
         set(withLockAcquired(get(), lockResponse));
         scheduleHeartbeat();
         const features = await listFeatures(client, lockResponse.revisionId);
+        if (generation !== myGeneration) {
+          return;
+        }
         set(withFeaturesLoaded(get(), features));
       } catch (error) {
+        if (generation !== myGeneration) {
+          return;
+        }
         if (error instanceof ApiClientError) {
           set(withLockUnavailable(get(), describeApiError(error)));
           return;
@@ -193,6 +256,9 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
     },
 
     teardown() {
+      // 推进世代,让所有仍在等待网络响应的旧调用(initialize/flush/renewLock 的延续)
+      // 在 await 后自行发现"我已经过期"并放弃,不再写 state、不再重新武装定时器。
+      generation += 1;
       saveScheduler.cancel();
       heartbeatScheduler.cancel();
       const state = get();

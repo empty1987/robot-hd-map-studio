@@ -1,7 +1,12 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AcquireLockResponse, SemanticFeature } from "@hdmap/contracts";
+import type {
+  AcquireLockResponse,
+  SemanticFeature,
+  SubmitOperationsResponse,
+} from "@hdmap/contracts";
 import { ApiClientError } from "../api-client/errors.js";
+import { LOCK_HEARTBEAT_INTERVAL_MS, networkRetryDelay } from "./scheduler.js";
 
 const acquireOrRenewLock = vi.fn();
 const releaseLock = vi.fn();
@@ -186,5 +191,308 @@ describe("useRevisionStore", () => {
 
     expect(releaseLock).toHaveBeenCalledWith(expect.anything(), "rev-1", "lock-1");
     expect(useRevisionStore.getState().lockState).toBe("idle");
+  });
+
+  // ---------------------------------------------------------------------
+  // 修复问题 1:过期的异步延续不能在 teardown() 之后污染新会话的状态,
+  // 也不能重新武装已经被取消的定时器。
+  // ---------------------------------------------------------------------
+
+  it("discards a stale in-flight initialize() after teardown() + re-initialize() for a different session", async () => {
+    // 用手动可控的 Promise 模拟"旧会话"的取锁请求迟迟未返回。
+    let resolveOldLock!: (value: AcquireLockResponse) => void;
+    const oldLockPromise = new Promise<AcquireLockResponse>((resolve) => {
+      resolveOldLock = resolve;
+    });
+    acquireOrRenewLock.mockReturnValueOnce(oldLockPromise);
+
+    // 故意不 await:initialize("session-old", ...) 卡在 acquireOrRenewLock 里未 resolve。
+    const oldInitPromise = useRevisionStore.getState().initialize("session-old", "token-old");
+
+    // 旧请求还没返回,调用方就已经 teardown() 并为一个不同的 session 重新 initialize()。
+    act(() => {
+      useRevisionStore.getState().teardown();
+    });
+
+    const newLockResponse: AcquireLockResponse = {
+      revisionId: "rev-new",
+      lockToken: "lock-new",
+      expiresAt: "2026-08-15T00:01:00Z",
+      version: 9,
+    };
+    const newFeature = { id: "f-new" } as SemanticFeature;
+    acquireOrRenewLock.mockResolvedValueOnce(newLockResponse);
+    listFeatures.mockResolvedValueOnce([newFeature]);
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-new", "token-new");
+    });
+
+    expect(useRevisionStore.getState().revisionId).toBe("rev-new");
+    expect(useRevisionStore.getState().features).toEqual([newFeature]);
+
+    // 现在才让"旧"取锁请求 resolve —— 不应该覆盖新 session 刚刚设好的状态。
+    const oldLockResponse: AcquireLockResponse = {
+      revisionId: "rev-old",
+      lockToken: "lock-old",
+      expiresAt: "2026-08-15T00:00:30Z",
+      version: 0,
+    };
+    await act(async () => {
+      resolveOldLock(oldLockResponse);
+      await oldInitPromise;
+    });
+
+    expect(useRevisionStore.getState().revisionId).toBe("rev-new");
+    expect(useRevisionStore.getState().lockToken).toBe("lock-new");
+    expect(useRevisionStore.getState().features).toEqual([newFeature]);
+    // 旧调用应该在检测到"世代"不匹配后立刻放弃,不应该继续往下调用 listFeatures。
+    expect(listFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a stale in-flight heartbeat renewal after teardown() and does not re-arm the heartbeat scheduler", async () => {
+    acquireOrRenewLock.mockResolvedValueOnce(lockResponse);
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+
+    // 心跳定时器触发,renewLock() 卡在 acquireOrRenewLock 里未 resolve。
+    let resolveRenewal!: (value: AcquireLockResponse) => void;
+    const renewalPromise = new Promise<AcquireLockResponse>((resolve) => {
+      resolveRenewal = resolve;
+    });
+    acquireOrRenewLock.mockReturnValueOnce(renewalPromise);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCK_HEARTBEAT_INTERVAL_MS);
+    });
+    expect(acquireOrRenewLock).toHaveBeenCalledTimes(2);
+
+    // 续期请求还没返回,调用方就已经 teardown()。
+    act(() => {
+      useRevisionStore.getState().teardown();
+    });
+    expect(useRevisionStore.getState().lockState).toBe("idle");
+
+    // 这才让续期请求 resolve —— 不应该把 lockState 拉回 "held"。
+    const staleRenewal: AcquireLockResponse = { ...lockResponse, expiresAt: "2026-08-15T00:09:00Z" };
+    await act(async () => {
+      resolveRenewal(staleRenewal);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(useRevisionStore.getState().lockState).toBe("idle");
+
+    // 如果这次过期的续期错误地重新武装了心跳定时器,这里再推进一个心跳间隔就会
+    // 看到额外的调用;修复后不应该再有任何调用。
+    acquireOrRenewLock.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCK_HEARTBEAT_INTERVAL_MS);
+    });
+    expect(acquireOrRenewLock).not.toHaveBeenCalled();
+  });
+
+  it("discards a stale in-flight submit after teardown() + re-initialize() for a different session", async () => {
+    acquireOrRenewLock.mockResolvedValueOnce(lockResponse);
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+
+    // 提交请求卡住未 resolve。
+    let resolveSubmit!: (value: SubmitOperationsResponse) => void;
+    const submitPromise = new Promise<SubmitOperationsResponse>((resolve) => {
+      resolveSubmit = resolve;
+    });
+    submitFeatureOperations.mockReturnValueOnce(submitPromise);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(1);
+
+    // 提交还没返回,调用方就已经 teardown() 并为一个不同的 session 重新 initialize()。
+    act(() => {
+      useRevisionStore.getState().teardown();
+    });
+
+    const newLockResponse: AcquireLockResponse = {
+      revisionId: "rev-new",
+      lockToken: "lock-new",
+      expiresAt: "2026-08-15T00:01:00Z",
+      version: 9,
+    };
+    acquireOrRenewLock.mockResolvedValueOnce(newLockResponse);
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-new", "token-new");
+    });
+    expect(useRevisionStore.getState().version).toBe(9);
+
+    // 旧提交这才成功返回 —— 不应该覆盖新 session 的 version。
+    await act(async () => {
+      resolveSubmit({ version: 1, appliedCount: 1 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(useRevisionStore.getState().revisionId).toBe("rev-new");
+    expect(useRevisionStore.getState().version).toBe(9);
+  });
+
+  // ---------------------------------------------------------------------
+  // 修复问题 2:补齐 LOCK_CONFLICT 重取锁成功/失败、NETWORK_ERROR 指数退避、
+  // 心跳续期成功/失败的测试覆盖。
+  // ---------------------------------------------------------------------
+
+  it("on submit LOCK_CONFLICT, re-acquires the lock and resubmits with the new token", async () => {
+    acquireOrRenewLock.mockResolvedValueOnce(lockResponse); // initialize()
+    submitFeatureOperations.mockRejectedValueOnce(
+      new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+    );
+    const renewedLock: AcquireLockResponse = {
+      revisionId: "rev-1",
+      lockToken: "lock-2",
+      expiresAt: "2026-08-15T00:01:00Z",
+      version: 0,
+    };
+    acquireOrRenewLock.mockResolvedValueOnce(renewedLock); // 提交时被抢锁后的重新取锁
+    submitFeatureOperations.mockResolvedValueOnce({ version: 1, appliedCount: 1 }); // 用新 token 重新提交
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+
+    await act(async () => {
+      // 首次提交收到 LOCK_CONFLICT,内部重新取锁成功后再次 scheduleFlush(5000)。
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(useRevisionStore.getState().lockToken).toBe("lock-2");
+
+    await act(async () => {
+      // 用新 token 重新提交。
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    expect(submitFeatureOperations).toHaveBeenNthCalledWith(2, expect.anything(), "rev-1", "lock-2", {
+      expectedVersion: 0,
+      operations: [createOp("op-1")],
+    });
+    await vi.waitFor(() => expect(useRevisionStore.getState().pendingOperations).toEqual([]));
+    expect(useRevisionStore.getState().version).toBe(1);
+  });
+
+  it("on submit LOCK_CONFLICT, degrades to lost state when re-acquiring the lock also fails", async () => {
+    acquireOrRenewLock.mockResolvedValueOnce(lockResponse); // initialize()
+    submitFeatureOperations.mockRejectedValue(
+      new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+    );
+    acquireOrRenewLock.mockRejectedValueOnce(
+      new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+    );
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    expect(useRevisionStore.getState().lockState).toBe("lost");
+    expect(useRevisionStore.getState().lockToken).toBeNull();
+  });
+
+  it("on NETWORK_ERROR, retries the batch with exponential backoff until it succeeds", async () => {
+    acquireOrRenewLock.mockResolvedValue(lockResponse);
+    submitFeatureOperations
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          code: "NETWORK_ERROR",
+          message: "网络连接失败",
+          status: null,
+          traceId: null,
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          code: "NETWORK_ERROR",
+          message: "网络连接失败",
+          status: null,
+          traceId: null,
+        }),
+      )
+      .mockResolvedValueOnce({ version: 1, appliedCount: 1 });
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000); // 首次提交,失败 → 第 1 次网络错误退避
+    });
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(1);
+    expect(useRevisionStore.getState().saveStatus).toBe("retrying");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(networkRetryDelay(1)); // 第 2 次提交,仍失败 → 第 2 次退避
+    });
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(2);
+    // 验证退避延迟真的在变化(而不是固定间隔):第 2 次的延迟比第 1 次更长。
+    expect(networkRetryDelay(2)).toBeGreaterThan(networkRetryDelay(1));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(networkRetryDelay(2)); // 第 3 次提交,成功
+    });
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(useRevisionStore.getState().pendingOperations).toEqual([]));
+    expect(useRevisionStore.getState().version).toBe(1);
+  });
+
+  it("renews the lock on the heartbeat interval and updates expiresAt", async () => {
+    acquireOrRenewLock.mockResolvedValueOnce(lockResponse); // initialize()
+    const renewed: AcquireLockResponse = { ...lockResponse, expiresAt: "2026-08-15T00:01:00Z" };
+    acquireOrRenewLock.mockResolvedValueOnce(renewed); // 心跳续期
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCK_HEARTBEAT_INTERVAL_MS);
+    });
+
+    expect(acquireOrRenewLock).toHaveBeenCalledTimes(2);
+    expect(acquireOrRenewLock).toHaveBeenNthCalledWith(2, expect.anything(), "session-1");
+    expect(useRevisionStore.getState().expiresAt).toBe("2026-08-15T00:01:00Z");
+    expect(useRevisionStore.getState().lockState).toBe("held");
+  });
+
+  it("on heartbeat LOCK_CONFLICT, degrades to lost state", async () => {
+    acquireOrRenewLock.mockResolvedValueOnce(lockResponse); // initialize()
+    acquireOrRenewLock.mockRejectedValueOnce(
+      new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+    );
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCK_HEARTBEAT_INTERVAL_MS);
+    });
+
+    expect(useRevisionStore.getState().lockState).toBe("lost");
+    expect(useRevisionStore.getState().lockToken).toBeNull();
   });
 });
