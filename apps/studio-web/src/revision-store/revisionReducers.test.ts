@@ -120,6 +120,86 @@ describe("revisionReducers", () => {
     expect(state.pendingOperations.map((p) => p.operation.operationId)).toEqual(["op-2"]);
   });
 
+  it("withSaveSucceeded merges the saved CREATE_FEATURE into features, so it stays visible after pendingOperations is cleared", () => {
+    const op = createOp("op-1", "f1");
+    const enqueued = withOperationEnqueued({ ...initialRevisionState, revisionId: "rev-1" }, op);
+    const response: SubmitOperationsResponse = { version: 1, appliedCount: 1 };
+
+    const state = withSaveSucceeded(enqueued, response, ["op-1"]);
+
+    expect(state.pendingOperations).toEqual([]);
+    expect(state.features.map((f) => f.id)).toEqual(["f1"]);
+    expect(selectEffectiveFeatures(state).map((f) => f.id)).toEqual(["f1"]);
+  });
+
+  it("withSaveSucceeded merges a saved UPDATE_FEATURE onto the existing server feature", () => {
+    const existing = {
+      id: "f1",
+      revisionId: "rev-1",
+      featureType: "WAYPOINT",
+      geometry: { type: "Point", coordinates: [0, 0, 0] },
+      properties: { taskType: "PATROL_POINT", label: "old-label", headingDeg: 0 },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    } as SemanticFeature;
+    const loaded = withFeaturesLoaded({ ...initialRevisionState, revisionId: "rev-1" }, [existing]);
+    const updateOp: EditOperationInput = {
+      operationId: "op-2",
+      type: "UPDATE_FEATURE",
+      payload: {
+        featureId: "f1",
+        geometry: { type: "Point", coordinates: [9, 9, 0] },
+        properties: { taskType: "PATROL_POINT", label: "new-label", headingDeg: 180 },
+      },
+    };
+    const enqueued = withOperationEnqueued(loaded, updateOp);
+    const response: SubmitOperationsResponse = { version: 2, appliedCount: 1 };
+
+    const state = withSaveSucceeded(enqueued, response, ["op-2"]);
+
+    expect(state.features).toHaveLength(1);
+    expect(state.features[0]?.properties).toEqual({
+      taskType: "PATROL_POINT",
+      label: "new-label",
+      headingDeg: 180,
+    });
+    // 保留原始 createdAt,只有 UPDATE 覆盖的字段变化——不是整条记录被替换成占位值。
+    expect(state.features[0]?.createdAt).toBe("2026-01-01T00:00:00Z");
+  });
+
+  it("withSaveSucceeded removes a saved DELETE_FEATURE from features", () => {
+    const existing = { id: "f1", revisionId: "rev-1" } as SemanticFeature;
+    const loaded = withFeaturesLoaded({ ...initialRevisionState, revisionId: "rev-1" }, [existing]);
+    const deleteOp: EditOperationInput = {
+      operationId: "op-3",
+      type: "DELETE_FEATURE",
+      payload: { featureId: "f1" },
+    };
+    const enqueued = withOperationEnqueued(loaded, deleteOp);
+    const response: SubmitOperationsResponse = { version: 2, appliedCount: 1 };
+
+    const state = withSaveSucceeded(enqueued, response, ["op-3"]);
+
+    expect(state.features).toEqual([]);
+  });
+
+  it("withSaveSucceeded does not apply operations outside the submitted batch to features", () => {
+    const op1 = createOp("op-1", "f1");
+    const op2 = createOp("op-2", "f2");
+    const enqueued = withOperationEnqueued(
+      withOperationEnqueued({ ...initialRevisionState, revisionId: "rev-1" }, op1),
+      op2,
+    );
+    const response: SubmitOperationsResponse = { version: 1, appliedCount: 1 };
+
+    const state = withSaveSucceeded(enqueued, response, ["op-1"]);
+
+    expect(state.features.map((f) => f.id)).toEqual(["f1"]);
+    expect(state.pendingOperations.map((p) => p.operation.operationId)).toEqual(["op-2"]);
+    // 还没保存的 op-2 依然只通过 pendingOperations 合并可见,不应该被塞进 features。
+    expect(selectEffectiveFeatures(state).map((f) => f.id).sort()).toEqual(["f1", "f2"]);
+  });
+
   it("withSaveNetworkError sets saveStatus=retrying and keeps pendingOperations untouched", () => {
     const op = createOp("op-1", "f1");
     const enqueued = withOperationEnqueued(initialRevisionState, op);

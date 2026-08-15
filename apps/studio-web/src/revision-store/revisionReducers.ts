@@ -97,16 +97,29 @@ export function withSaveStarted(state: RevisionState): RevisionState {
   return { ...state, saveStatus: "saving", saveMessage: null };
 }
 
-/** 提交成功:被本批提交的操作从队列移出,version 前进。 */
+/**
+ * 提交成功:被本批提交的操作从队列移出,version 前进,并把这些操作"烘焙"进
+ * state.features(服务端已确认列表)。不烘焙的话,操作一旦从 pendingOperations
+ * 移出,selectEffectiveFeatures 就既读不到它(不再是 pending)也读不到它(还没被
+ * 写进 features,features 只在 initialize()/REVISION_CONFLICT 时才刷新)——
+ * 保存成功的瞬间对象会从场景里消失,直到下次整页刷新才重新出现。
+ */
 export function withSaveSucceeded(
   state: RevisionState,
   response: SubmitOperationsResponse,
   submittedOperationIds: readonly string[],
 ): RevisionState {
   const submitted = new Set(submittedOperationIds);
+  const byId = new Map(state.features.map((f) => [f.id, f]));
+  for (const { operation } of state.pendingOperations) {
+    if (submitted.has(operation.operationId)) {
+      applyFeatureOperation(byId, operation, state.revisionId);
+    }
+  }
   return {
     ...state,
     version: response.version,
+    features: [...byId.values()],
     pendingOperations: state.pendingOperations.filter(
       (p) => !submitted.has(p.operation.operationId),
     ),
@@ -176,6 +189,35 @@ interface DeleteFeaturePayload {
 }
 
 /**
+ * 把一条 CREATE_FEATURE/UPDATE_FEATURE/DELETE_FEATURE 操作应用到 id→对象 的 Map 上
+ * (原地修改 byId)。selectEffectiveFeatures(合并全部 pendingOperations 做乐观渲染)
+ * 和 withSaveSucceeded(把已保存的操作烘焙进 features)共用同一份"操作怎么改对象"
+ * 的逻辑,避免两处各写一遍、后续容易失配。
+ */
+function applyFeatureOperation(
+  byId: Map<string, SemanticFeature>,
+  operation: EditOperationInput,
+  revisionId: string | null,
+): void {
+  if (operation.type === "CREATE_FEATURE" || operation.type === "UPDATE_FEATURE") {
+    const payload = operation.payload as unknown as WaypointCreateOrUpdatePayload;
+    const existing = byId.get(payload.featureId);
+    byId.set(payload.featureId, {
+      id: payload.featureId,
+      revisionId: revisionId ?? "",
+      featureType: payload.featureType ?? existing?.featureType ?? "WAYPOINT",
+      geometry: payload.geometry,
+      properties: payload.properties,
+      createdAt: existing?.createdAt ?? new Date(0).toISOString(),
+      updatedAt: existing?.updatedAt ?? new Date(0).toISOString(),
+    });
+  } else if (operation.type === "DELETE_FEATURE") {
+    const payload = operation.payload as unknown as DeleteFeaturePayload;
+    byId.delete(payload.featureId);
+  }
+}
+
+/**
  * 把"服务端已确认对象" + "本地未提交的 pendingOperations"合并成场景渲染应该展示的
  * 有效对象列表:CREATE_FEATURE/UPDATE_FEATURE 覆盖同 id 的服务端对象(乐观渲染),
  * DELETE_FEATURE 隐藏对应对象。子阶段 A 只有 WAYPOINT 一种类型,足够处理全部三种
@@ -185,25 +227,8 @@ export function selectEffectiveFeatures(
   state: Pick<RevisionState, "features" | "pendingOperations" | "revisionId">,
 ): SemanticFeature[] {
   const byId = new Map(state.features.map((f) => [f.id, f]));
-
   for (const { operation } of state.pendingOperations) {
-    if (operation.type === "CREATE_FEATURE" || operation.type === "UPDATE_FEATURE") {
-      const payload = operation.payload as unknown as WaypointCreateOrUpdatePayload;
-      const existing = byId.get(payload.featureId);
-      byId.set(payload.featureId, {
-        id: payload.featureId,
-        revisionId: state.revisionId ?? "",
-        featureType: payload.featureType ?? existing?.featureType ?? "WAYPOINT",
-        geometry: payload.geometry,
-        properties: payload.properties,
-        createdAt: existing?.createdAt ?? new Date(0).toISOString(),
-        updatedAt: existing?.updatedAt ?? new Date(0).toISOString(),
-      });
-    } else if (operation.type === "DELETE_FEATURE") {
-      const payload = operation.payload as unknown as DeleteFeaturePayload;
-      byId.delete(payload.featureId);
-    }
+    applyFeatureOperation(byId, operation, state.revisionId);
   }
-
   return [...byId.values()];
 }
