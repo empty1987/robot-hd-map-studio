@@ -58,6 +58,27 @@ class CorsConfigTest {
     }
 
     @Test
+    void preflightRequestForFeatureOperationsWithLockTokenHeaderIsPermitted() throws Exception {
+        // M1-3a 端到端测试发现:提交编辑操作批次(feature-operations)和释放锁端点
+        // 都要求浏览器携带自定义请求头 X-Lock-Token。浏览器发起真实请求前的预检会带上
+        // Access-Control-Request-Headers: x-lock-token(HTTP 头名不区分大小写),
+        // 之前 CorsConfig 只放行了 Authorization/Content-Type,导致这个预检被拒绝,
+        // 编辑操作批次永远发不出去——回归 CorsConfig 曾经遗漏 X-Lock-Token 的 bug。
+        mockMvc.perform(options(
+                                "/api/v1/map-revisions/11111111-1111-1111-1111-111111111111/feature-operations")
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "x-lock-token"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN))
+                .andExpect(
+                        header().string(
+                                        HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS,
+                                        org.hamcrest.Matchers.containsStringIgnoringCase(
+                                                "X-Lock-Token")));
+    }
+
+    @Test
     void actualResponseFromAllowedOriginCarriesAccessControlAllowOriginHeader() throws Exception {
         String token = JwtTestSupport.tokenFor(jwtService, "cors-check", "MAP_EDITOR");
 
