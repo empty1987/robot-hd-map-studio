@@ -11,7 +11,11 @@ test.describe("waypoint editing", () => {
     await expect(page.getByTestId("edit-lock-status")).toContainText("持有中", { timeout: 10_000 });
 
     await page.getByRole("button", { name: "创建任务点" }).click();
-    await page.getByTestId("scene-canvas").click({ position: { x: 400, y: 300 } });
+    // {x:400,y:300}(画布正中心)在 CORS 修复后实测稳定不命中——multi-chunk-cloud.pcd
+    // 在默认取景下渲染出的是 4 个稀疏点云簇,并不覆盖画布几何中心。(560,308) 是从
+    // 真实截图里解码像素、定位到其中一个点云簇再做网格微调后找到的坐标,在 5 次独立
+    // 全新会话上重复验证均稳定命中,详见 task-9-report.md 的"点击坐标"章节。
+    await page.getByTestId("scene-canvas").click({ position: { x: 560, y: 308 } });
 
     await expect(page.getByTestId("waypoint-form")).toBeVisible();
     await page.getByLabel("任务类型").selectOption("PATROL_POINT");
