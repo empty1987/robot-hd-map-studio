@@ -159,7 +159,13 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
         return;
       }
       if (!(error instanceof ApiClientError)) {
-        throw error;
+        // 非 ApiClientError 的未知异常:flush() 是被 scheduleFlush 里的 `void flush()`
+        // 方式调用的,这里如果 throw 会变成未处理的 Promise 拒绝,且自动保存会卡死。
+        // 统一按网络错误的退避路径处理,保证自动保存最终会自行恢复。
+        networkErrorAttempt += 1;
+        set(withSaveNetworkError(get(), "发生未知错误,正在重试"));
+        scheduleFlush(networkRetryDelay(networkErrorAttempt));
+        return;
       }
       await handleFlushError(error, state.revisionId, operationIds, myGeneration);
     }
@@ -198,15 +204,31 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
         return;
       }
       const activeClient = client;
-      const [revision, features] = await Promise.all([
-        getRevision(activeClient, revisionId),
-        listFeatures(activeClient, revisionId),
-      ]);
-      if (generation !== myGeneration) {
-        return;
+      try {
+        const [revision, features] = await Promise.all([
+          getRevision(activeClient, revisionId),
+          listFeatures(activeClient, revisionId),
+        ]);
+        if (generation !== myGeneration) {
+          return;
+        }
+        set(withRevisionRefreshed(get(), revision, features));
+        scheduleFlush(SAVE_THROTTLE_MS);
+      } catch (refreshError) {
+        if (generation !== myGeneration) {
+          return;
+        }
+        // 版本冲突之后紧跟着网络抖动是完全现实的组合:getRevision/listFeatures
+        // 任一失败都不能让异常穿透——按网络错误的指数退避路径处理,而不是让
+        // saveStatus 卡在 "saving" 且产生未处理的 Promise 拒绝。
+        const message =
+          refreshError instanceof ApiClientError
+            ? describeApiError(refreshError)
+            : "发生未知错误,正在重试";
+        networkErrorAttempt += 1;
+        set(withSaveNetworkError(get(), message));
+        scheduleFlush(networkRetryDelay(networkErrorAttempt));
       }
-      set(withRevisionRefreshed(get(), revision, features));
-      scheduleFlush(SAVE_THROTTLE_MS);
       return;
     }
 
@@ -265,7 +287,9 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       heartbeatScheduler.cancel();
       const state = get();
       if (client && state.revisionId && state.lockToken && state.lockState === "held") {
-        void releaseLock(client, state.revisionId, state.lockToken);
+        // 卸载时释放锁是尽力而为的操作,失败(网络抖动等)不需要用户感知,也不能变成
+        // 未处理的 Promise 拒绝——用 .catch(() => {}) 显式吞掉,而不是 `void` 静默忽略。
+        releaseLock(client, state.revisionId, state.lockToken).catch(() => {});
       }
       client = null;
       currentSessionId = null;
@@ -294,13 +318,7 @@ export function useEffectiveFeatures(): SemanticFeature[] {
   const pendingOperations = useRevisionStore((state) => state.pendingOperations);
   const revisionId = useRevisionStore((state) => state.revisionId);
   return useMemo(
-    () =>
-      selectEffectiveFeatures({
-        ...initialRevisionState,
-        features,
-        pendingOperations,
-        revisionId,
-      }),
+    () => selectEffectiveFeatures({ features, pendingOperations, revisionId }),
     [features, pendingOperations, revisionId],
   );
 }

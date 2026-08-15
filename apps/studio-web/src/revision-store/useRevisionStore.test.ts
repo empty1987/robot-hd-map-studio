@@ -55,6 +55,11 @@ describe("useRevisionStore", () => {
     getRevision.mockReset();
     listFeatures.mockReset();
     listFeatures.mockResolvedValue([]);
+    // teardown() 现在对 releaseLock(...) 的返回值调用 .catch(...)(问题 3 修复:
+    // 用显式 .catch(() => {}) 替代 `void`,避免真实网络错误产生未处理的 Promise 拒绝)。
+    // 给它一个默认的已解决 Promise,这样下面这行(以及每个测试用例开始前隐式清理
+    // 上一个测试残留状态)都不会因为 mockReset() 后返回 undefined 而在 .catch 上抛出。
+    releaseLock.mockResolvedValue(undefined);
     useRevisionStore.getState().teardown();
   });
 
@@ -143,6 +148,44 @@ describe("useRevisionStore", () => {
     expect(useRevisionStore.getState().pendingOperations.map((p) => p.operation.operationId)).toEqual([
       "op-1",
     ]);
+  });
+
+  // 回归测试(问题 3):REVISION_CONFLICT 恢复路径里 getRevision/listFeatures 紧接着
+  // 遇到网络抖动,不能让 saveStatus 卡在 "saving"、也不能产生未处理的 Promise 拒绝——
+  // 应该退化为跟 NETWORK_ERROR 一致的指数退避重试,并最终自行恢复。
+  it("on REVISION_CONFLICT followed by a network error while refreshing, falls back to retrying instead of getting stuck on saving", async () => {
+    acquireOrRenewLock.mockResolvedValue(lockResponse);
+    submitFeatureOperations
+      .mockRejectedValueOnce(
+        new ApiClientError({ code: "REVISION_CONFLICT", message: "冲突", status: 409, traceId: null }),
+      )
+      .mockResolvedValueOnce({ version: 6, appliedCount: 1 });
+    getRevision.mockRejectedValueOnce(
+      new ApiClientError({ code: "NETWORK_ERROR", message: "网络连接失败", status: null, traceId: null }),
+    );
+    listFeatures.mockResolvedValue([]);
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+
+    // 首次提交收到 REVISION_CONFLICT,内部 getRevision 又失败于网络错误。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(useRevisionStore.getState().saveStatus).toBe("retrying");
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(1);
+
+    // 按指数退避重新调度后的一轮:提交成功。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(networkRetryDelay(1));
+    });
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(useRevisionStore.getState().pendingOperations).toEqual([]));
+    expect(useRevisionStore.getState().version).toBe(6);
   });
 
   it("on FEATURE_VALIDATION_ERROR, blocks the submitted batch and stops auto-retry", async () => {
