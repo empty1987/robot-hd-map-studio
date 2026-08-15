@@ -45,6 +45,7 @@ export interface RegisteredFixture {
   sessionId: string;
   viewerToken: string;
   wrongRoleToken: string;
+  reviewerToken: string;
 }
 
 /**
@@ -145,6 +146,9 @@ export async function registerFixture(): Promise<RegisteredFixture> {
   const viewerToken = await issueToken("e2e-viewer", ["MAP_EDITOR"]);
   // ROBOT_GATEWAY 不在会话/manifest 读取端点允许的角色列表里,用于验证鉴权阻断。
   const wrongRoleToken = await issueToken("e2e-wrong-role", ["ROBOT_GATEWAY"]);
+  // MAP_REVIEWER 能读会话/manifest,但 revision/lock 与 feature-operations 都要求
+  // MAP_EDITOR——用于验证 M1-3a 的"无编辑角色仍只读,不显示编辑工具"。
+  const reviewerToken = await issueToken("e2e-reviewer", ["MAP_REVIEWER"]);
 
-  return { sessionId: session.id, viewerToken, wrongRoleToken };
+  return { sessionId: session.id, viewerToken, wrongRoleToken, reviewerToken };
 }
