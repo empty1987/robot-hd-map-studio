@@ -30,6 +30,7 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
   const lockState = useRevisionStore((state) => state.lockState);
   const expiresAt = useRevisionStore((state) => state.expiresAt);
   const saveStatus = useRevisionStore((state) => state.saveStatus);
+  const saveMessage = useRevisionStore((state) => state.saveMessage);
   // 复用 Task 7 新增的 useEffectiveFeatures():它已经用 useMemo 收敛了
   // features/pendingOperations/revisionId 三个原始字段的引用稳定性,避免重复
   // 实现"合并 pendingOperations/features"的逻辑,与 FeatureInspectorPanel/
@@ -38,7 +39,10 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
   const waypointCount = features.filter((f) => f.featureType === "WAYPOINT").length;
 
   useEffect(() => {
-    void initialize(sessionId, token);
+    // initialize() 内部已经把 ApiClientError 转换成 withLockUnavailable 状态更新并
+    // 展示给用户;这里的 .catch() 只是兜底吞掉极端情况下的非 ApiClientError 异常
+    // (例如问题 3 修复前会被重新 throw 的分支),避免变成未处理的 Promise 拒绝。
+    initialize(sessionId, token).catch(() => {});
     return () => teardown();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, token]);
@@ -60,7 +64,10 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
         session={session}
         manifest={manifest ?? null}
         editLockLabel={describeLockStatus(lockState, expiresAt, nowMs)}
-        saveStatusLabel={describeSaveStatus(saveStatus)}
+        // saveMessage 携带具体原因(比如"草稿版本已更新,正在重新提交"),比
+        // describeSaveStatus 只按粗粒度的 saveStatus 给出的通用文案更准确;
+        // saved/idle 状态下 saveMessage 恒为 null,回退到通用文案,行为不变。
+        saveStatusLabel={saveMessage ?? describeSaveStatus(saveStatus)}
       />
       <div style={{ flex: 1, position: "relative" }}>
         {isLoading || isProcessing ? (
