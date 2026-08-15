@@ -13,7 +13,8 @@
 | M0-5 | 端到端夹具、演示、文档收尾 | ✅ 完成(demo:m0 一键打通,e2e 4/4 PASS,M0 退出条件已验证) |
 | M1-1 | 编辑协议地基(RevisionModule):草稿、编辑锁、幂等操作批次、版本冲突检测 | ✅ 完成(锁获取/续期/释放、操作批次幂等提交、ETag/版本冲突检测、草稿读取端点) |
 | M1-2 | 语义对象后端(FeatureModule) | ✅ 完成(批次提交/结构性校验/软删除级联/幂等冲突判定/查询端点,单元测试 25 + 集成测试 13) |
-| M1-3/M1-4 | 三维拾取、编辑工具与保存队列(前端) | 🔒 锁定(M1-2 完成后启动) |
+| M1-3 子阶段 A | 编辑地基 + WAYPOINT 端到端打通(前端) | ✅ 完成(9 个任务 SDD + 1 轮整分支修复,136 Vitest + 6 相关 e2e 通过) |
+| M1-3 子阶段 B/C、M1-4 | CHANNEL/ZONE/DOCK/FACILITY 工具、关系连接、锁冲突/断网健壮性收尾 | 🔒 锁定(子阶段 A 完成后启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -314,6 +315,59 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `edit_operation.type` 新增 5 个取值:`CREATE_FEATURE`/`UPDATE_FEATURE`/`DELETE_FEATURE`/`CREATE_RELATION`/`DELETE_RELATION`。
 - `semantic_feature`/`feature_relation` 的 `geometry`/`properties` 是 `TEXT` 列存 JSON 字符串;M2 引入 PostGIS 空间查询能力时新增 `geometry`/`jsonb` 类型列并做一次性回填迁移,不是破坏性变更。
 - `created_by_operation_id` 只用于创建操作的重试/冲突判定,不是通用审计字段——完整审计轨迹在 `edit_operation` 表。
+
+## M1-3 子阶段 A:编辑地基 + WAYPOINT 端到端打通
+
+**提交范围**: `f3538cb..cbcc36a`(14 次提交,含 9 个计划任务 + 2 个已获授权的后端 CORS 修复 + 1 轮整分支评审修复)
+**分支**: `worktree-m1-3a-impl`(基于 `m1-2-feature-module`,合并前状态)
+**计划文档**: [docs/superpowers/plans/2026-08-15-m1-3a-editing-foundation.md](superpowers/plans/2026-08-15-m1-3a-editing-foundation.md)
+**最终全分支审查**: With fixes(opus);2 项 Critical + 2 项 Important + 2 项 Minor 已在同一轮修复中处理并通过 scoped re-review;其余 Minor 与延期项见下方"Deferred 项"
+
+### 产出物
+
+- **api-client 扩展**(`4699631`):`ApiClient.post`/`del` 方法(提取共享 `request`/`parseJson` 私有辅助);`describeApiError` 新增 `LOCK_CONFLICT`/`REVISION_CONFLICT`/`FEATURE_VALIDATION_ERROR`/`FEATURE_CONFLICT` 四个错误码分支;`revisionApi.ts` 封装 `acquireOrRenewLock`/`releaseLock`/`submitFeatureOperations`/`getRevision`/`listFeatures` 五个函数。
+- **revision-store 纯函数层**(`3f8e3b1`):`revisionReducers.ts`(`RevisionState`/12 个 `with*` reducer/`selectSubmittableOperations`/`selectEffectiveFeatures`)全部零副作用、可独立单测;`scheduler.ts`(可重置定时器 `createScheduler` + `networkRetryDelay` 指数退避)。
+- **revision-store Zustand 封装**(`ea6a6b3` + `9a65664`):`useRevisionStore` 整合锁生命周期(取锁/15s 心跳续期/释放)与 5 秒节流自动保存循环(`LOCK_CONFLICT`/`REVISION_CONFLICT`/`FEATURE_VALIDATION_ERROR`/`FEATURE_CONFLICT`/网络错误五类分支处理);终审修复引入模块级世代计数器,解决 `teardown()` 后过期异步延续(`initialize`/`flush`/`renewLock`)污染新会话状态、意外重新武装心跳定时器的竞态问题。
+- **点云拾取**(`f3eba89`):`pickGround.ts` 封装 `PointCloudOctree.pick()` 做 MVP 贴地置信度判定(未命中/无 position 一律 `confident:false`,不虚构 Z 值);`pickRay.ts` 复用 Three.js `Raycaster.setFromCamera` 把屏幕坐标转世界射线。
+- **editor-tools**(`8aa4643`):`toolStore.ts` 工具状态机(`select`/`create-waypoint`,`draft`/`pickError`);`waypointOperations.ts` 三个纯函数构造 `CREATE_FEATURE`/`UPDATE_FEATURE`/`DELETE_FEATURE` 操作(payload 形状经校验与后端 `FeatureStructuralValidator` 一致);`ToolBar.tsx`。
+- **feature-inspector**(`62907ac`):`WaypointForm.tsx`(校验失败不清空用户输入,删除二次确认);`FeatureInspectorPanel.tsx` 粘合 `toolStore`/`revision-store`。实现过程中发现并修复两个 brief 参考代码本身的真实 bug(非本里程碑范围内的既有代码缺陷,而是实现时才暴露的问题):`selectEffectiveFeatures` 每次调用返回全新数组引用导致 Zustand 无限重渲染;受控输入框在特定测试交互方式下合成事件不触发,改用非受控 + ref + `flushSync`。
+- **scene-renderer**(`3495044`):`WaypointMarker.ts` WAYPOINT 占位几何体(圆锥指示航向);`SceneCanvas.tsx` 新增画布点击桥接(create-waypoint 模式贴地拾取、select 模式对象选中)与 marker 同步 effect(不重建场景/相机/渲染器);新增 `useRevisionStore.useEffectiveFeatures()` hook(订阅原始字段 + `useMemo` 派生),避开 `FeatureInspectorPanel` 已踩过的同一个无限重渲染陷阱。
+- **顶层拼装**(`6ff76d4`):`SessionTopBar`/`StatusBar` 新增编辑锁状态、保存状态、WAYPOINT 计数展示;`App.tsx` 接入 `revision-store.initialize/teardown`、`ToolBar`/`FeatureInspectorPanel` 按 `lockState==="held"` 门控。
+- **e2e**(`d303ecc` + `561c29f`):`waypoint-editing.spec.ts` 三用例(MAP_EDITOR 创建 WAYPOINT 并持久化过刷新、拾取未命中阻断、MAP_REVIEWER 只读)。执行过程中通过 PNG 像素解码 + 网格搜索定位出 brief 给定的点击坐标打不中稀疏点云 fixture 的真实缺陷,验证出稳定坐标 `{x:560,y:308}`(未改动 `pickGround.ts` 判定阈值)。
+- **后端 CORS 收尾**(`7b3c9e1` + `baf65cb`,超出本计划原定 `apps/studio-web` 范围,经用户明确授权):e2e 首次真实浏览器验证暴露 `CorsConfig.java` 只放行 GET 方法、`allowedHeaders` 缺 `X-Lock-Token`——这是 M0-5 交接文档里早就记录的已知 M1 待办("CORS 需要扩展 allowedMethods"),现在补上:`allowedMethods` 扩为 `[GET,POST,DELETE]`,`allowedHeaders` 加入 `X-Lock-Token`,各补一条 `CorsConfigTest` 预检回归用例。
+- **整分支评审修复**(`33e0ea1`/`5267053`/`671b00e`/`cbcc36a`):
+  - Critical:`WaypointForm.tsx` 两条 lint 错误(`react-refresh/only-export-components`/`react-hooks/refs`,本分支引入的回归,导致 `pnpm run lint --max-warnings=0` 门禁失败)已修复。
+  - Critical:`FeatureInspectorPanel` 渲染 `WaypointForm` 未传 `key`,切换选中对象时 React 复用同一组件实例、表单内部 `useState` 不会用新对象的 `initialValues` 重新初始化——用户先选中 A 再直接选中 B(不经过取消选中),表单仍显示 A 的值,保存会把 A 的属性静默写到 B 的 `UPDATE_FEATURE` 里。这是一个跨 Task 5/6/7 才会暴露的数据完整性缺陷,九次任务级评审均未覆盖,由整分支评审发现。已加 `key={draft.featureId}`/`key={selectedFeature.id}` 修复,并补充"切换选中后表单显示新对象属性"的回归测试(用 `git stash` 反证验证过修复前该测试确实会失败)。
+  - Important:`REVISION_CONFLICT` 恢复路径(`getRevision`+`listFeatures` 的 `Promise.all`)缺 try/catch,网络抖动会让自动保存永久卡在 `saving` 并产生未处理 Promise 拒绝;连带修复三处 `void` 静默吞异常(`flush()` 对非 `ApiClientError` 的 rethrow、`teardown()` 的 `releaseLock`、`App.tsx` 的 `initialize`)。
+  - Important:`selectEffectiveFeatures` 两处调用点(`useEffectiveFeatures`/`FeatureInspectorPanel`)都靠"拼装一个假的完整 `RevisionState`"这种无编译期保护的写法传参——收窄函数签名为 `Pick<RevisionState, "features"|"pendingOperations"|"revisionId">`,两处调用点同步简化。
+  - Minor:`saveMessage`(REVISION_CONFLICT/网络错误各自的具体原因文案)此前无人读取,顶栏一律显示笼统的"网络中断,待重试"——`App.tsx` 改为优先展示 `saveMessage`;`FeatureInspectorPanel` 补 `data-testid` 加固 Task 8 锁门控测试的判别力。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 27 test files, **136 tests, 0 failures**(M1-2 收尾时的基线是 13 files / 49 tests,本子阶段净增 14 files / 87 tests)
+- `pnpm --filter studio-web run typecheck` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors(含整分支评审修复前发现的 `WaypointForm.tsx` 2 条既有错误)
+- `mvn -f services/studio-api/pom.xml test` → 99 tests, 0 failures(`CorsConfigTest` 从 M0-5 的 3 个增至 5 个,新增两个方法/头预检回归用例)
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright)→ 与本子阶段相关的 6 个用例(`potree-spike` ×1、`session-viewer` 非截图用例 ×2、`waypoint-editing` ×3)稳定通过(连跑两次);`session-viewer` 的截图断言存在 ~7% 像素差异,已确认为 M0-5 遗留、与本子阶段无关的既有回归,未处理(见下方 Deferred 项)
+
+### Deferred 项(整分支评审裁定,推迟到后续里程碑或子阶段)
+
+1. **`crypto.randomUUID()` 在非安全上下文(非 HTTPS/localhost)不可用**——`FeatureInspectorPanel.tsx`/`SceneCanvas.tsx` 共 4 处直接调用。CLAUDE.md 定义的部署形态是"实施笔记本/边缘工控机浏览器",如果通过 `http://<局域网IP>:5173` 访问会在每次点击画布时崩溃。用户决定:当前阶段暂不处理,留给后续里程碑(部署方案确定 HTTPS/反向代理策略,或补一个 UUID v4 手写 fallback)时再决定。
+2. **`blocked`(FEATURE_VALIDATION_ERROR/FEATURE_CONFLICT 命中)是状态机死胡同**——`pendingOperations` 里被标记 `blocked` 的操作没有任何"解除/丢弃/用同一 operationId 重新提交"的交互,会永久占据队列且对应对象仍在场景里可选中编辑,点开后生成的 `UPDATE_FEATURE` 目标在服务端并不存在。子阶段 B 引入更多对象类型、批次更容易混装多个操作后,这个缺口会被放大。留给子阶段 B 设计一个明确的"丢弃/重试"交互。
+3. **`flush()` 无 in-flight 互斥**——理论上单次提交耗时超过 5 秒节流窗口时可能重复发起,后端 `operationId` 幂等 + `expectedVersion` 兜底可以收敛,但迟到的成功响应可能用旧 `version` 回写状态。
+4. **`WaypointMarker`/`FeatureInspectorPanel` 对 `geometry`/`properties` 的解构无运行时形状校验**——当前只有 WAYPOINT(Point)一种类型,子阶段 B 引入 CHANNEL/ZONE(LineString/Polygon)后,如果服务端返回非预期形状会让 marker 同步 effect 整体抛异常。
+5. **`UPDATE_FEATURE` 全量覆盖 `properties`**——`buildUpdateWaypointOperation` 只回写表单已知的三个键,服务端上任何额外属性会被静默丢弃;子阶段 A 因为 WAYPOINT 属性集固定而无害,子阶段 B 属性变多时需要重新评估。
+6. **React StrictMode 下开发环境的锁生命周期竞态**——effect 双调用可能导致 teardown 后紧跟的第二次 initialize 与第一次的 DELETE 请求顺序不确定;不影响生产构建(StrictMode 只在 dev 生效),后续 LOCK_CONFLICT 重取锁会自愈,记录仅供后续排查开发环境噪声时参考。
+7. **`pickError` 不会自动清除**——只有切换工具模式或再次拾取成功时才清空,一次失败提示会一直挂着直到用户下一次操作。
+8. **`session-viewer.spec.ts` 截图基线 ~7% 像素差异**——与本子阶段改动(marker 渲染、点击桥接)无关,`computeResetView`/`TrajectoryLine`/相机取景逻辑均未改动,回归源头是 studio-api 容器 rebuild,疑似 M0-5 遗留;建议单独开一个 issue 跟踪,不要让它随分支合并被遗忘成"一直就是黄的"。
+
+### 交接契约(子阶段 B/C 固定接口)
+
+- `revision-store.enqueueOperation` + `pendingOperations` 队列是子阶段 B 新增 `CHANNEL`/`ZONE`/`DOCK`/`FACILITY`/关系工具的唯一写入口,新工具只需生成符合各自 payload 形状的 `EditOperationInput` 推入队列,不需要重新实现提交/冲突处理逻辑。
+- `pickGround` 返回的 `{position, normal, confident}` 形状是子阶段 B 其余工具(`CHANNEL` 连续落点、`ZONE` 闭合环等)复用拾取能力的固定接口;子阶段 C 如果要做密度/法线级判定,只需替换 `confident` 的计算逻辑,不改变调用方接口。
+- `editor-tools` 的工具状态机(`select`/`create-waypoint`)在子阶段 B 直接扩展新增状态,不重新设计状态机结构。
+- `revision-store/useRevisionStore.ts` 的 `useEffectiveFeatures()` hook 是"服务端已确认对象 + 本地未提交操作"合并渲染列表的唯一正确订阅方式——子阶段 B 新增消费方时复用它,不要重新发明 `useRevisionStore(selectEffectiveFeatures)` 直接订阅(会触发无限重渲染,本子阶段已踩过两次)。
+- `services/studio-api/.../security/CorsConfig.java` 的 `allowedMethods`/`allowedHeaders` 现为 `[GET,POST,DELETE]`/`[Authorization,Content-Type,X-Lock-Token]`;子阶段 B 如果引入 PATCH 或新的自定义请求头,需要同步在这里扩展,并补 `CorsConfigTest` 回归用例。
 
 ## 启动方式
 
