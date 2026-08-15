@@ -18,7 +18,9 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
  * 泛化的网络错误)——这个缺口一直存在,只是在此之前从未有人对着真实全栈跑通过
  * 浏览器里的会话查看器,所以没有被发现。
  *
- * <p>只放行 GET(M0 阶段前端是纯只读浏览器,不发起写请求)。允许的源通过
+ * <p>放行 GET/POST/DELETE:M1 阶段前端引入了直接 3D 编辑写接口(加锁、释放锁、
+ * 提交编辑操作批次等),浏览器会先对这些非简单请求发起 CORS 预检(preflight)。
+ * 暂不放行 PUT/PATCH——当前前端未使用,按 YAGNI 原则不预先放开。允许的源通过
  * {@code CORS_ALLOWED_ORIGINS}(逗号分隔)配置,默认只包含 studio-web 官方文档的
  * dev server 地址。
  */
@@ -34,7 +36,7 @@ public class CorsConfig {
                 .filter(origin -> !origin.isEmpty())
                 .toList();
         configuration.setAllowedOrigins(origins);
-        configuration.setAllowedMethods(List.of("GET"));
+        configuration.setAllowedMethods(List.of("GET", "POST", "DELETE"));
         configuration.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         configuration.setMaxAge(3600L);
 

@@ -46,6 +46,18 @@ class CorsConfigTest {
     }
 
     @Test
+    void preflightRequestForWriteEndpointWithPostMethodIsPermitted() throws Exception {
+        // M1 引入的编辑写接口(如加锁)是 POST 方法,浏览器发起真实请求前会先用
+        // OPTIONS 预检 Access-Control-Request-Method: POST——回归 CorsConfig
+        // 曾经只放行 GET 导致所有编辑写请求被浏览器静默拦截的 bug。
+        mockMvc.perform(options("/api/v1/map-sessions/11111111-1111-1111-1111-111111111111/revision/lock")
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN));
+    }
+
+    @Test
     void actualResponseFromAllowedOriginCarriesAccessControlAllowOriginHeader() throws Exception {
         String token = JwtTestSupport.tokenFor(jwtService, "cors-check", "MAP_EDITOR");
 
