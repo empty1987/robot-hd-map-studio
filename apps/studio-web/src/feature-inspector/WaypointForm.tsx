@@ -1,18 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
-
-/** WAYPOINT 任务类型枚举——子阶段 A 只有这三种,子阶段 B 视需要追加。 */
-export const WAYPOINT_TASK_TYPES = [
-  { value: "PATROL_POINT", label: "巡更点" },
-  { value: "PHOTO_POINT", label: "拍照点" },
-  { value: "GATE_POINT", label: "门岗" },
-] as const;
-
-export interface WaypointFormValues {
-  taskType: string;
-  label: string;
-  headingDeg: number;
-}
+import { WAYPOINT_TASK_TYPES, type WaypointFormValues } from "../editor-tools/waypointOperations.js";
 
 interface WaypointFormProps {
   mode: "create" | "edit";
@@ -45,7 +33,12 @@ const DEFAULT_VALUES: WaypointFormValues = { taskType: "", label: "", headingDeg
 function useNativeValueSync<T extends HTMLInputElement>(onValue: (raw: string) => void) {
   const ref = useRef<T | null>(null);
   const latestOnValue = useRef(onValue);
-  latestOnValue.current = onValue;
+  // "latest ref"模式的标准写法:写入挪到 useEffect(不带依赖数组,每次渲染 commit 后
+  // 都执行一次),避免在渲染体内直接写 ref(react-hooks/refs 规则禁止的做法),
+  // 同时保持"闭包总是拿到最新的 onValue"这个行为不变。
+  useEffect(() => {
+    latestOnValue.current = onValue;
+  });
 
   useEffect(() => {
     const node = ref.current;

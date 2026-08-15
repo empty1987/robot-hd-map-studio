@@ -1,5 +1,12 @@
 import type { EditOperationInput } from "@hdmap/contracts";
 
+/** WAYPOINT 任务类型枚举——子阶段 A 只有这三种,子阶段 B 视需要追加。 */
+export const WAYPOINT_TASK_TYPES = [
+  { value: "PATROL_POINT", label: "巡更点" },
+  { value: "PHOTO_POINT", label: "拍照点" },
+  { value: "GATE_POINT", label: "门岗" },
+] as const;
+
 export interface WaypointFormValues {
   taskType: string;
   label: string;
