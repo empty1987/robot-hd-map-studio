@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { MapSession } from "@hdmap/contracts";
 import { SessionShell } from "./session-shell/SessionShell.js";
@@ -8,6 +8,10 @@ import { parseSessionUrl } from "./session-shell/parseSessionUrl.js";
 import { ApiClientError, describeApiError } from "./api-client/errors.js";
 import { SceneCanvas } from "./scene-renderer/SceneCanvas.js";
 import { StatusBar } from "./scene-renderer/StatusBar.js";
+import { ToolBar } from "./editor-tools/ToolBar.js";
+import { FeatureInspectorPanel } from "./feature-inspector/FeatureInspectorPanel.js";
+import { useEffectiveFeatures, useRevisionStore } from "./revision-store/useRevisionStore.js";
+import { describeLockStatus, describeSaveStatus } from "./revision-store/statusText.js";
 
 interface SessionContentProps {
   session: MapSession;
@@ -21,9 +25,43 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
   const isProcessing =
     failureReason instanceof ApiClientError && failureReason.code === "MANIFEST_NOT_READY";
 
+  const initialize = useRevisionStore((state) => state.initialize);
+  const teardown = useRevisionStore((state) => state.teardown);
+  const lockState = useRevisionStore((state) => state.lockState);
+  const expiresAt = useRevisionStore((state) => state.expiresAt);
+  const saveStatus = useRevisionStore((state) => state.saveStatus);
+  // 复用 Task 7 新增的 useEffectiveFeatures():它已经用 useMemo 收敛了
+  // features/pendingOperations/revisionId 三个原始字段的引用稳定性,避免重复
+  // 实现"合并 pendingOperations/features"的逻辑,与 FeatureInspectorPanel/
+  // SceneCanvas 保持一致的代码风格。
+  const features = useEffectiveFeatures();
+  const waypointCount = features.filter((f) => f.featureType === "WAYPOINT").length;
+
+  useEffect(() => {
+    void initialize(sessionId, token);
+    return () => teardown();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, token]);
+
+  // Date.now() 是不纯函数,不能直接在渲染体内调用(react-hooks/purity)。
+  // 用一个每秒刷新一次的 state 承载"当前时间",既满足编辑锁剩余秒数需要
+  // 随时间推进展示,又把不纯调用限制在 effect 回调里而非渲染路径中。
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const intervalId = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(intervalId);
+  }, []);
+
+  const canEdit = lockState === "held";
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-      <SessionTopBar session={session} manifest={manifest ?? null} />
+      <SessionTopBar
+        session={session}
+        manifest={manifest ?? null}
+        editLockLabel={describeLockStatus(lockState, expiresAt, nowMs)}
+        saveStatusLabel={describeSaveStatus(saveStatus)}
+      />
       <div style={{ flex: 1, position: "relative" }}>
         {isLoading || isProcessing ? (
           <div role="status">点云正在处理中…</div>
@@ -33,8 +71,10 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
           </div>
         ) : manifest ? (
           <>
+            {canEdit ? <ToolBar /> : null}
             <SceneCanvas manifest={manifest} />
-            <StatusBar />
+            {canEdit ? <FeatureInspectorPanel /> : null}
+            <StatusBar waypointCount={waypointCount} />
           </>
         ) : (
           <div role="alert">manifest 数据为空</div>

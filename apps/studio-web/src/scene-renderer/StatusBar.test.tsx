@@ -13,7 +13,7 @@ describe("StatusBar", () => {
     useLoadingStatsStore.getState().setChunkStatus("a", "loaded");
     useLoadingStatsStore.getState().setChunkStatus("b", "loading");
 
-    render(<StatusBar />);
+    render(<StatusBar waypointCount={0} />);
 
     expect(screen.getByTestId("status-bar")).toHaveTextContent("区块加载:1/2");
   });
@@ -21,7 +21,7 @@ describe("StatusBar", () => {
   it("shows a warning when some chunks failed to load", () => {
     useLoadingStatsStore.getState().setChunkStatus("a", "failed");
 
-    render(<StatusBar />);
+    render(<StatusBar waypointCount={0} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent("部分区块加载失败:1");
   });
@@ -29,8 +29,13 @@ describe("StatusBar", () => {
   it("does not show a warning when nothing failed", () => {
     useLoadingStatsStore.getState().setChunkStatus("a", "loaded");
 
-    render(<StatusBar />);
+    render(<StatusBar waypointCount={0} />);
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows the waypoint count", () => {
+    render(<StatusBar waypointCount={3} />);
+    expect(screen.getByTestId("status-bar")).toHaveTextContent("任务点:3");
   });
 });
