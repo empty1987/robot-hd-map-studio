@@ -1,5 +1,6 @@
+import { useMemo } from "react";
 import { create } from "zustand";
-import type { EditOperationInput } from "@hdmap/contracts";
+import type { EditOperationInput, SemanticFeature } from "@hdmap/contracts";
 import { ApiClient } from "../api-client/client.js";
 import { ApiClientError, describeApiError } from "../api-client/errors.js";
 import {
@@ -11,6 +12,7 @@ import {
 } from "../api-client/revisionApi.js";
 import {
   initialRevisionState,
+  selectEffectiveFeatures,
   selectSubmittableOperations,
   withAcquiring,
   withBatchBlocked,
@@ -277,3 +279,28 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
     },
   };
 });
+
+/**
+ * selectEffectiveFeatures 每次调用都会为受 pendingOperations 影响的对象新建对象
+ * 字面量(即使字段值没变,引用也不同),如果把它整个当 Zustand 选择器直接订阅,
+ * 每次渲染都会产生"看起来变了"的新数组,导致无限重渲染(React 报 "Maximum update
+ * depth exceeded")。这里只订阅真正会变的原始字段(features/pendingOperations/
+ * revisionId,三者在 revisionReducers 里没被触碰时都保持同一引用),用 useMemo
+ * 收敛到这三者的引用不变时不重新计算,从根源上避免这个问题,而不是靠浅比较兜底。
+ * 与 FeatureInspectorPanel.tsx 里的内联实现等价,提取成 hook 供 SceneCanvas.tsx 复用。
+ */
+export function useEffectiveFeatures(): SemanticFeature[] {
+  const features = useRevisionStore((state) => state.features);
+  const pendingOperations = useRevisionStore((state) => state.pendingOperations);
+  const revisionId = useRevisionStore((state) => state.revisionId);
+  return useMemo(
+    () =>
+      selectEffectiveFeatures({
+        ...initialRevisionState,
+        features,
+        pendingOperations,
+        revisionId,
+      }),
+    [features, pendingOperations, revisionId],
+  );
+}
