@@ -7,7 +7,6 @@ import {
   buildUpdateWaypointOperation,
   type WaypointFormValues,
 } from "../editor-tools/waypointOperations.js";
-import { initialRevisionState } from "../revision-store/revisionReducers.js";
 import { selectEffectiveFeatures, useRevisionStore } from "../revision-store/useRevisionStore.js";
 import { WaypointForm } from "./WaypointForm.js";
 
@@ -38,13 +37,7 @@ export function FeatureInspectorPanel() {
   // revisionId,三者在 revisionReducers 里没被触碰时都保持同一引用),用 useMemo
   // 收敛到这三者的引用不变时不重新计算,从根源上避免这个问题,而不是靠浅比较兜底。
   const features = useMemo(
-    () =>
-      selectEffectiveFeatures({
-        ...initialRevisionState,
-        features: rawFeatures,
-        pendingOperations,
-        revisionId,
-      }),
+    () => selectEffectiveFeatures({ features: rawFeatures, pendingOperations, revisionId }),
     [rawFeatures, pendingOperations, revisionId],
   );
 
@@ -55,19 +48,24 @@ export function FeatureInspectorPanel() {
 
   if (draft) {
     return (
-      <WaypointForm
-        mode="create"
-        errorMessage={null}
-        onSubmit={(values: WaypointFormValues) => {
-          enqueueOperation(
-            buildCreateWaypointOperation(crypto.randomUUID(), draft.featureId, draft.position, values),
-          );
-          clearDraft();
-          setMode("select");
-          selectFeature(draft.featureId);
-        }}
-        onCancel={clearDraft}
-      />
+      <div data-testid="feature-inspector-panel">
+        <WaypointForm
+          // key=draft.featureId:确保切换到不同草稿对象时表单以新的 initialValues
+          // 重新挂载,不会复用上一个草稿残留的内部 state(见问题 2 修复说明)。
+          key={draft.featureId}
+          mode="create"
+          errorMessage={null}
+          onSubmit={(values: WaypointFormValues) => {
+            enqueueOperation(
+              buildCreateWaypointOperation(crypto.randomUUID(), draft.featureId, draft.position, values),
+            );
+            clearDraft();
+            setMode("select");
+            selectFeature(draft.featureId);
+          }}
+          onCancel={clearDraft}
+        />
+      </div>
     );
   }
 
@@ -81,22 +79,28 @@ export function FeatureInspectorPanel() {
     );
 
     return (
-      <WaypointForm
-        mode="edit"
-        initialValues={properties}
-        errorMessage={blockedOp?.errorMessage ?? null}
-        onSubmit={(values) => {
-          const [x, y, z] = geometry.coordinates;
-          enqueueOperation(
-            buildUpdateWaypointOperation(crypto.randomUUID(), selectedFeature.id, { x, y, z }, values),
-          );
-        }}
-        onCancel={() => selectFeature(null)}
-        onDelete={() => {
-          enqueueOperation(buildDeleteFeatureOperation(crypto.randomUUID(), selectedFeature.id));
-          selectFeature(null);
-        }}
-      />
+      <div data-testid="feature-inspector-panel">
+        <WaypointForm
+          // key=selectedFeature.id:切换选中对象时强制重新挂载表单,避免 React 复用
+          // 同一位置的组件实例导致内部 state(表单值)残留上一个对象的数据被误保存到
+          // 新对象上(见问题 2 修复说明)。
+          key={selectedFeature.id}
+          mode="edit"
+          initialValues={properties}
+          errorMessage={blockedOp?.errorMessage ?? null}
+          onSubmit={(values) => {
+            const [x, y, z] = geometry.coordinates;
+            enqueueOperation(
+              buildUpdateWaypointOperation(crypto.randomUUID(), selectedFeature.id, { x, y, z }, values),
+            );
+          }}
+          onCancel={() => selectFeature(null)}
+          onDelete={() => {
+            enqueueOperation(buildDeleteFeatureOperation(crypto.randomUUID(), selectedFeature.id));
+            selectFeature(null);
+          }}
+        />
+      </div>
     );
   }
 

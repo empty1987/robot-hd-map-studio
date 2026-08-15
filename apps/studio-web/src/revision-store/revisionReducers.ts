@@ -181,7 +181,9 @@ interface DeleteFeaturePayload {
  * DELETE_FEATURE 隐藏对应对象。子阶段 A 只有 WAYPOINT 一种类型,足够处理全部三种
  * 操作类型;子阶段 B 新增对象类型时这个合并逻辑不需要改变。
  */
-export function selectEffectiveFeatures(state: RevisionState): SemanticFeature[] {
+export function selectEffectiveFeatures(
+  state: Pick<RevisionState, "features" | "pendingOperations" | "revisionId">,
+): SemanticFeature[] {
   const byId = new Map(state.features.map((f) => [f.id, f]));
 
   for (const { operation } of state.pendingOperations) {
