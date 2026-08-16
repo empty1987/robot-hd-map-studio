@@ -301,11 +301,11 @@ paths:
         - $ref: "#/components/parameters/SessionId"
       responses:
         "200":
-          description: 分块 manifest
+          description: manifest 已就绪
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ChunkManifest"
+                $ref: "#/components/schemas/PointCloudManifest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -625,27 +625,19 @@ components:
         manifestUri:
           type: string
 
-    ChunkDescriptor:
+    PotreeAssetLocation:
       type: object
-      required: [chunkId, lod, boundingBox, pointCount, uri]
+      required: [metadataUri, octreeUri, hierarchyUri]
       properties:
-        chunkId:
+        metadataUri:
           type: string
-        lod:
-          type: integer
-          minimum: 0
-        boundingBox:
-          type: array
-          minItems: 6
-          maxItems: 6
-          items:
-            type: number
-          description: "[minX, minY, minZ, maxX, maxY, maxZ]"
-        pointCount:
-          type: integer
-        uri:
+          description: PotreeConverter 产出的 metadata.json,短时预签名访问 URL
+        octreeUri:
           type: string
-          description: 短时预签名访问 URL
+          description: PotreeConverter 产出的 octree.bin,短时预签名访问 URL
+        hierarchyUri:
+          type: string
+          description: PotreeConverter 产出的 hierarchy.bin,短时预签名访问 URL
 
     TrajectoryKeyframe:
       type: object
@@ -665,9 +657,9 @@ components:
           type: string
           format: date-time
 
-    ChunkManifest:
+    PointCloudManifest:
       type: object
-      required: [pointCloudAssetId, srid, origin, chunks, trajectory]
+      required: [pointCloudAssetId, srid, origin, boundingBox, potree, trajectory]
       properties:
         pointCloudAssetId:
           type: string
@@ -676,10 +668,15 @@ components:
           type: integer
         origin:
           $ref: "#/components/schemas/CoordinateOrigin"
-        chunks:
+        boundingBox:
           type: array
+          minItems: 6
+          maxItems: 6
           items:
-            $ref: "#/components/schemas/ChunkDescriptor"
+            type: number
+          description: "[minX, minY, minZ, maxX, maxY, maxZ],取自 PotreeConverter metadata.json 的 boundingBox,供前端初始取景使用,不需要等八叉树加载完成"
+        potree:
+          $ref: "#/components/schemas/PotreeAssetLocation"
         trajectory:
           type: array
           items:
