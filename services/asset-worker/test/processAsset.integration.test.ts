@@ -1,9 +1,12 @@
 import { GenericContainer, type StartedTestContainer } from "testcontainers";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { mkdir, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StorageClient } from "../src/storageClient.js";
 import { StudioApiClient } from "../src/studioApiClient.js";
+import type { PcdToLasOptions } from "../src/pcdToLas.js";
+import type { ConvertToOctreeOptions, OctreeConversionResult } from "../src/convertToOctree.js";
 import {
   processAsset,
   InvalidAssetIdError,
@@ -12,6 +15,35 @@ import {
 
 let minioContainer: StartedTestContainer;
 let storage: StorageClient;
+
+/**
+ * fake pcdToLas:不调用真实 PDAL,只在 outputLasPath 写一个占位文件,
+ * 证明"这一步被正确调用、路径拼接正确"即可——真实转换正确性由 Task 2 的
+ * pcdToLas 单元测试 + 后续人工 runbook 覆盖,这里只测编排逻辑。
+ */
+async function fakePcdToLas(options: PcdToLasOptions): Promise<void> {
+  writeFileSync(options.outputLasPath, "fake-las-content");
+}
+
+/**
+ * fake convertToOctree:写出一份最小但形状合法的 metadata.json(processAsset 需要
+ * 读取其中的 boundingBox),以及占位的 octree.bin/hierarchy.bin。
+ */
+async function fakeConvertToOctree(options: ConvertToOctreeOptions): Promise<OctreeConversionResult> {
+  await new Promise<void>((resolve, reject) => {
+    mkdir(options.outputDir, { recursive: true }, (err) => (err ? reject(err) : resolve()));
+  });
+  const metadataPath = join(options.outputDir, "metadata.json");
+  const octreePath = join(options.outputDir, "octree.bin");
+  const hierarchyPath = join(options.outputDir, "hierarchy.bin");
+  writeFileSync(
+    metadataPath,
+    JSON.stringify({ boundingBox: { min: [0, 0, 0], max: [1, 1, 1] } }),
+  );
+  writeFileSync(octreePath, "fake-octree-content");
+  writeFileSync(hierarchyPath, "fake-hierarchy-content");
+  return { metadataPath, octreePath, hierarchyPath };
+}
 
 beforeAll(async () => {
   minioContainer = await new GenericContainer("minio/minio:RELEASE.2024-08-29T01-40-52Z")
@@ -28,7 +60,6 @@ beforeAll(async () => {
     bucket: "hdmap-point-cloud",
   });
 
-  // 通过 AWS SDK 直接创建桶(MinIO 兼容 S3 CreateBucket)。
   const { S3Client, CreateBucketCommand } = await import("@aws-sdk/client-s3");
   const admin = new S3Client({
     endpoint,
@@ -51,7 +82,7 @@ afterAll(async () => {
 });
 
 describe("processAsset", () => {
-  it("uploads chunks + manifest and calls back studioApi with manifestUri", async () => {
+  it("uploads potree files + manifest and calls back studioApi with manifestUri", async () => {
     const { createHash } = await import("node:crypto");
     const pcdPath = fileURLToPath(new URL("./fixtures/tiny-cube.pcd", import.meta.url));
     const expectedSha256 = createHash("sha256").update(readFileSync(pcdPath)).digest("hex");
@@ -69,10 +100,24 @@ describe("processAsset", () => {
         srid: 4547,
         origin: { srid: 4547, x: 0, y: 0, z: 0 },
       },
-      { storage, studioApi: fakeStudioApi },
+      {
+        storage,
+        studioApi: fakeStudioApi,
+        pcdToLas: fakePcdToLas,
+        convertToOctree: fakeConvertToOctree,
+      },
     );
 
-    expect(manifest.chunks.length).toBeGreaterThan(0);
+    expect(manifest.boundingBox).toEqual([0, 0, 0, 1, 1, 1]);
+    expect(manifest.potree.metadataUri).toBe(
+      `s3://hdmap-point-cloud/manifests/${assetId}/potree/metadata.json`,
+    );
+    expect(manifest.potree.octreeUri).toBe(
+      `s3://hdmap-point-cloud/manifests/${assetId}/potree/octree.bin`,
+    );
+    expect(manifest.potree.hierarchyUri).toBe(
+      `s3://hdmap-point-cloud/manifests/${assetId}/potree/hierarchy.bin`,
+    );
     expect(manifest.trajectory).toHaveLength(2);
     expect(updateAssetManifest).toHaveBeenCalledWith(
       assetId,
@@ -81,10 +126,16 @@ describe("processAsset", () => {
 
     const manifestBytes = await storage.getObject(`manifests/${assetId}/manifest.json`);
     const persisted = JSON.parse(manifestBytes.toString("utf-8"));
-    expect(persisted.chunks.length).toBe(manifest.chunks.length);
+    expect(persisted.potree.metadataUri).toBe(manifest.potree.metadataUri);
+
+    const octreeBytes = await storage.getObject(`manifests/${assetId}/potree/octree.bin`);
+    expect(octreeBytes.toString("utf-8")).toBe("fake-octree-content");
   });
 
-  it("rejects when raw object sha256 does not match expectation", async () => {
+  it("rejects when raw object sha256 does not match expectation, before any conversion", async () => {
+    const pcdToLas = vi.fn();
+    const convertToOctree = vi.fn();
+
     await expect(
       processAsset(
         {
@@ -95,15 +146,24 @@ describe("processAsset", () => {
           srid: 4547,
           origin: { srid: 4547, x: 0, y: 0, z: 0 },
         },
-        { storage, studioApi: { updateAssetManifest: vi.fn() } as unknown as StudioApiClient },
+        {
+          storage,
+          studioApi: { updateAssetManifest: vi.fn() } as unknown as StudioApiClient,
+          pcdToLas,
+          convertToOctree,
+        },
       ),
     ).rejects.toThrow(/sha256 mismatch/i);
+
+    expect(pcdToLas).not.toHaveBeenCalled();
+    expect(convertToOctree).not.toHaveBeenCalled();
   });
 
-  it("rejects invalid assetId before any I/O (no storage/studioApi calls)", async () => {
+  it("rejects invalid assetId before any I/O (no storage/studioApi/conversion calls)", async () => {
     const getObject = vi.spyOn(storage, "getObject");
     const updateAssetManifest = vi.fn();
-    const fakeStudioApi = { updateAssetManifest } as unknown as StudioApiClient;
+    const pcdToLas = vi.fn();
+    const convertToOctree = vi.fn();
 
     await expect(
       processAsset(
@@ -115,20 +175,25 @@ describe("processAsset", () => {
           srid: 4547,
           origin: { srid: 4547, x: 0, y: 0, z: 0 },
         },
-        { storage, studioApi: fakeStudioApi },
+        {
+          storage,
+          studioApi: { updateAssetManifest } as unknown as StudioApiClient,
+          pcdToLas,
+          convertToOctree,
+        },
       ),
     ).rejects.toBeInstanceOf(InvalidAssetIdError);
 
-    // 断言校验发生在任何 I/O 之前:既没有读取 MinIO 对象,也没有回调 studio-api。
     expect(getObject).not.toHaveBeenCalled();
     expect(updateAssetManifest).not.toHaveBeenCalled();
+    expect(pcdToLas).not.toHaveBeenCalled();
+    expect(convertToOctree).not.toHaveBeenCalled();
     getObject.mockRestore();
   });
 
-  it("rejects malformed trajectory JSON before upload/callback", async () => {
+  it("rejects malformed trajectory JSON before conversion/upload/callback", async () => {
     const assetId = "33333333-3333-4333-8333-333333333333";
     const trajectoryKey = `raw/${assetId}-bad-trajectory.json`;
-    // 写入一份形状非法的 trajectory(缺少 headingDeg/timestamp,position 长度不对)。
     await storage.putObject(
       trajectoryKey,
       Buffer.from(JSON.stringify([{ sequence: 0, position: [0, 0] }]), "utf-8"),
@@ -140,7 +205,8 @@ describe("processAsset", () => {
     const expectedSha256 = createHash("sha256").update(readFileSync(pcdPath)).digest("hex");
 
     const updateAssetManifest = vi.fn();
-    const fakeStudioApi = { updateAssetManifest } as unknown as StudioApiClient;
+    const pcdToLas = vi.fn();
+    const convertToOctree = vi.fn();
 
     await expect(
       processAsset(
@@ -152,14 +218,59 @@ describe("processAsset", () => {
           srid: 4547,
           origin: { srid: 4547, x: 0, y: 0, z: 0 },
         },
-        { storage, studioApi: fakeStudioApi },
+        {
+          storage,
+          studioApi: { updateAssetManifest } as unknown as StudioApiClient,
+          pcdToLas,
+          convertToOctree,
+        },
       ),
     ).rejects.toBeInstanceOf(InvalidTrajectoryError);
 
-    // 断言 manifest 未被上传,studio-api 未被回调(不会产生半成品 manifest)。
     await expect(
       storage.getObject(`manifests/${assetId}/manifest.json`),
     ).rejects.toBeTruthy();
     expect(updateAssetManifest).not.toHaveBeenCalled();
+    expect(pcdToLas).not.toHaveBeenCalled();
+    expect(convertToOctree).not.toHaveBeenCalled();
+  });
+
+  it("cleans up its temporary working directory even when conversion fails", async () => {
+    const assetId = "44444444-4444-4444-8444-444444444444";
+    const { createHash } = await import("node:crypto");
+    const pcdPath = fileURLToPath(new URL("./fixtures/tiny-cube.pcd", import.meta.url));
+    const expectedSha256 = createHash("sha256").update(readFileSync(pcdPath)).digest("hex");
+
+    const tmpDirsSeen: string[] = [];
+    const trackingPcdToLas = async (options: PcdToLasOptions) => {
+      tmpDirsSeen.push(dirname(options.outputLasPath));
+      await fakePcdToLas(options);
+    };
+    const failingConvertToOctree = async (): Promise<OctreeConversionResult> => {
+      throw new Error("boom");
+    };
+
+    await expect(
+      processAsset(
+        {
+          assetId,
+          rawObjectKey: "raw/tiny-cube.pcd",
+          trajectoryObjectKey: "raw/tiny-trajectory.json",
+          expectedSha256,
+          srid: 4547,
+          origin: { srid: 4547, x: 0, y: 0, z: 0 },
+        },
+        {
+          storage,
+          studioApi: { updateAssetManifest: vi.fn() } as unknown as StudioApiClient,
+          pcdToLas: trackingPcdToLas,
+          convertToOctree: failingConvertToOctree,
+        },
+      ),
+    ).rejects.toThrow(/boom/);
+
+    expect(tmpDirsSeen).toHaveLength(1);
+    const { existsSync } = await import("node:fs");
+    expect(existsSync(tmpDirsSeen[0]!)).toBe(false);
   });
 });
