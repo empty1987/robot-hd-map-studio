@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { flushSync } from "react-dom";
 import { CHANNEL_DIRECTIONS, type ChannelFormValues } from "../editor-tools/channelOperations.js";
 import { useNativeValueSync } from "./useNativeValueSync.js";
 
@@ -52,9 +51,7 @@ export function ChannelForm({
     const widthValid = Number.isFinite(values.widthMeters) && values.widthMeters > 0;
     const speedValid = Number.isFinite(values.speedLimitKph) && values.speedLimitKph > 0;
     if (!values.direction || !widthValid || !speedValid) {
-      flushSync(() => {
-        setValidationError("请选择方向");
-      });
+      setValidationError("请选择方向,并填写大于 0 的宽度与限速");
       return;
     }
     setValidationError(null);
@@ -106,12 +103,12 @@ export function ChannelForm({
             <button type="button" onClick={onDelete}>
               确认
             </button>
-            <button type="button" onClick={() => flushSync(() => setConfirmingDelete(false))}>
+            <button type="button" onClick={() => setConfirmingDelete(false)}>
               取消
             </button>
           </span>
         ) : (
-          <button type="button" onClick={() => flushSync(() => setConfirmingDelete(true))}>
+          <button type="button" onClick={() => setConfirmingDelete(true)}>
             删除
           </button>
         )

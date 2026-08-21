@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChannelForm } from "./ChannelForm.js";
 
@@ -20,7 +20,7 @@ describe("ChannelForm", () => {
   it("blocks submit when direction is not selected", () => {
     const onSubmit = vi.fn();
     render(<ChannelForm mode="create" errorMessage={null} onSubmit={onSubmit} onCancel={vi.fn()} />);
-    screen.getByRole("button", { name: "确认创建" }).click();
+    fireEvent.click(screen.getByRole("button", { name: "确认创建" }));
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("请选择方向");
   });
@@ -30,7 +30,7 @@ describe("ChannelForm", () => {
     render(<ChannelForm mode="create" errorMessage={null} onSubmit={onSubmit} onCancel={vi.fn()} />);
     (screen.getByLabelText("方向") as HTMLSelectElement).value = "BIDIRECTIONAL";
     screen.getByLabelText("方向").dispatchEvent(new Event("change", { bubbles: true }));
-    screen.getByRole("button", { name: "确认创建" }).click();
+    fireEvent.click(screen.getByRole("button", { name: "确认创建" }));
 
     expect(onSubmit).toHaveBeenCalledWith({
       direction: "BIDIRECTIONAL",
@@ -55,8 +55,8 @@ describe("ChannelForm", () => {
     expect(screen.getByLabelText("宽度(米)")).toHaveValue(3);
     expect(screen.getByLabelText("启用")).not.toBeChecked();
 
-    screen.getByRole("button", { name: "删除" }).click();
-    screen.getByRole("button", { name: "确认" }).click();
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
     expect(onDelete).toHaveBeenCalled();
   });
 
