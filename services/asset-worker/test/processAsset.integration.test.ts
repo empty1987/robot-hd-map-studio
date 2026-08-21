@@ -28,6 +28,13 @@ async function fakePcdToLas(options: PcdToLasOptions): Promise<void> {
 /**
  * fake convertToOctree:写出一份最小但形状合法的 metadata.json(processAsset 需要
  * 读取其中的 boundingBox),以及占位的 octree.bin/hierarchy.bin。
+ *
+ * 顶层 boundingBox 与 attributes[position] 的 min/max 故意写成不同的值——
+ * 2026-08-20 用真实千万级点云实测发现:PotreeConverter 顶层 boundingBox 是
+ * 建八叉树用的立方体填充范围,不是真实数据范围(真实数据的 Z 轴被填充放大了
+ * 8 倍,导致前端初始相机对着一大片空气,视觉上等同于"点云没加载出来")。
+ * processAsset 必须从 attributes[position] 取真实紧凑范围,这两组值不同才能
+ * 让测试真正证明代码没有退回去读错的那个字段。
  */
 async function fakeConvertToOctree(options: ConvertToOctreeOptions): Promise<OctreeConversionResult> {
   await new Promise<void>((resolve, reject) => {
@@ -38,7 +45,11 @@ async function fakeConvertToOctree(options: ConvertToOctreeOptions): Promise<Oct
   const hierarchyPath = join(options.outputDir, "hierarchy.bin");
   writeFileSync(
     metadataPath,
-    JSON.stringify({ boundingBox: { min: [0, 0, 0], max: [1, 1, 1] } }),
+    JSON.stringify({
+      boundingBox: { min: [-9, -9, -9], max: [9, 9, 9] },
+      attributes: [{ name: "position", min: [0, 0, 0], max: [1, 1, 1] }],
+      points: 2,
+    }),
   );
   writeFileSync(octreePath, "fake-octree-content");
   writeFileSync(hierarchyPath, "fake-hierarchy-content");
@@ -109,6 +120,8 @@ describe("processAsset", () => {
     );
 
     expect(manifest.boundingBox).toEqual([0, 0, 0, 1, 1, 1]);
+    expect(manifest.pointCount).toBe(2);
+    expect(manifest.rawPointsUri).toBe("s3://hdmap-point-cloud/raw/tiny-cube.pcd");
     expect(manifest.potree.metadataUri).toBe(
       `s3://hdmap-point-cloud/manifests/${assetId}/potree/metadata.json`,
     );
@@ -272,5 +285,41 @@ describe("processAsset", () => {
     expect(tmpDirsSeen).toHaveLength(1);
     const { existsSync } = await import("node:fs");
     expect(existsSync(tmpDirsSeen[0]!)).toBe(false);
+  });
+
+  it("omits rawPointsUri when point count exceeds the full-load threshold", async () => {
+    const assetId = "55555555-5555-4555-8555-555555555555";
+    const { createHash } = await import("node:crypto");
+    const pcdPath = fileURLToPath(new URL("./fixtures/tiny-cube.pcd", import.meta.url));
+    const expectedSha256 = createHash("sha256").update(readFileSync(pcdPath)).digest("hex");
+
+    const hugeConvertToOctree = async (
+      options: ConvertToOctreeOptions,
+    ): Promise<OctreeConversionResult> => {
+      const result = await fakeConvertToOctree(options);
+      const metadata = JSON.parse(readFileSync(result.metadataPath, "utf-8"));
+      writeFileSync(result.metadataPath, JSON.stringify({ ...metadata, points: 3_000_001 }));
+      return result;
+    };
+
+    const manifest = await processAsset(
+      {
+        assetId,
+        rawObjectKey: "raw/tiny-cube.pcd",
+        trajectoryObjectKey: "raw/tiny-trajectory.json",
+        expectedSha256,
+        srid: 4547,
+        origin: { srid: 4547, x: 0, y: 0, z: 0 },
+      },
+      {
+        storage,
+        studioApi: { updateAssetManifest: vi.fn().mockResolvedValue(undefined) } as unknown as StudioApiClient,
+        pcdToLas: fakePcdToLas,
+        convertToOctree: hugeConvertToOctree,
+      },
+    );
+
+    expect(manifest.pointCount).toBe(3_000_001);
+    expect(manifest.rawPointsUri).toBeNull();
   });
 });

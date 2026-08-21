@@ -37,7 +37,7 @@ describe("convertToOctree", () => {
       hierarchyPath: join("/tmp/work/octree", "hierarchy.bin"),
     });
     expect(spawn).toHaveBeenCalledWith(
-      "PotreeConverter",
+      "/usr/local/bin/PotreeConverter",
       ["/tmp/work/input.las", "-o", "/tmp/work/octree", "-m", "random"],
       expect.anything(),
     );
@@ -56,7 +56,7 @@ describe("convertToOctree", () => {
     await promise;
 
     expect(spawn).toHaveBeenCalledWith(
-      "PotreeConverter",
+      "/usr/local/bin/PotreeConverter",
       ["/tmp/work/input.las", "-o", "/tmp/work/octree", "-m", "poisson"],
       expect.anything(),
     );

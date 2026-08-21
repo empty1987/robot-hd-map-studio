@@ -3,6 +3,17 @@ import { join } from "node:path";
 
 export type SamplingMethod = "poisson" | "poisson_average" | "random";
 
+/**
+ * PotreeConverter 可执行文件的绝对路径(与 Dockerfile 里 `COPY ... /usr/local/bin/PotreeConverter`
+ * 保持一致)。实测确认(2026-08-19,真实容器 + 真实点云):PotreeConverter 启动时会用
+ * `argv[0]` 反解自身安装目录(疑似用于定位内嵌 viewer 资源),如果用裸命令名让 PATH
+ * 解析(`spawn("PotreeConverter", ...)`),`argv[0]` 传入的是字面字符串 "PotreeConverter"
+ * 而非绝对路径,会在当前工作目录下找不到同名文件,抛出
+ * `std::filesystem::filesystem_error: cannot make canonical path` 并 core dump——
+ * 不区分是否带 `--help`,任何调用方式都会崩溃。必须显式传绝对路径规避。
+ */
+const POTREE_CONVERTER_BIN = "/usr/local/bin/PotreeConverter";
+
 export interface ConvertToOctreeOptions {
   inputLasPath: string;
   outputDir: string;
@@ -28,7 +39,7 @@ export function convertToOctree(options: ConvertToOctreeOptions): Promise<Octree
   const samplingMethod = options.samplingMethod ?? "random";
 
   return new Promise((resolve, reject) => {
-    const child = spawn("PotreeConverter", [
+    const child = spawn(POTREE_CONVERTER_BIN, [
       options.inputLasPath,
       "-o",
       options.outputDir,

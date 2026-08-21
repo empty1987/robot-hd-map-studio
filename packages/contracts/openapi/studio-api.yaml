@@ -659,7 +659,7 @@ components:
 
     PointCloudManifest:
       type: object
-      required: [pointCloudAssetId, srid, origin, boundingBox, potree, trajectory]
+      required: [pointCloudAssetId, srid, origin, boundingBox, pointCount, potree, trajectory]
       properties:
         pointCloudAssetId:
           type: string
@@ -675,6 +675,14 @@ components:
           items:
             type: number
           description: "[minX, minY, minZ, maxX, maxY, maxZ],取自 PotreeConverter metadata.json 的 boundingBox,供前端初始取景使用,不需要等八叉树加载完成"
+        pointCount:
+          type: integer
+          format: int64
+          description: "点云总点数,取自 PotreeConverter metadata.json 的 points 字段"
+        rawPointsUri:
+          type: string
+          nullable: true
+          description: "点数不超过全量加载阈值时,指向原始点云文件的短时预签名 URL;超过阈值时为 null,前端改用 potree 流式八叉树"
         potree:
           $ref: "#/components/schemas/PotreeAssetLocation"
         trajectory:
