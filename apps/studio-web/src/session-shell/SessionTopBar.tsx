@@ -1,7 +1,7 @@
-import type { ChunkManifest, MapSession } from "@hdmap/contracts";
+import type { MapSession, PointCloudManifest } from "@hdmap/contracts";
 
 /**
- * manifest 接收 ChunkManifest 的子集而非完整 PointCloudAsset，因为 studio-api 目前尚无
+ * manifest 接收 PointCloudManifest 的子集而非完整 PointCloudAsset，因为 studio-api 目前尚无
  * GET /point-cloud-assets/{assetId} 端点；坐标系(srid)和原点(origin)只能从
  * manifest 中获取。待后续 API 补全后可扩展为传完整资产对象。
  *
@@ -10,7 +10,7 @@ import type { ChunkManifest, MapSession } from "@hdmap/contracts";
  */
 interface SessionTopBarProps {
   session: MapSession;
-  manifest: Pick<ChunkManifest, "pointCloudAssetId" | "srid" | "origin"> | null;
+  manifest: Pick<PointCloudManifest, "pointCloudAssetId" | "srid" | "origin"> | null;
   editLockLabel?: string;
   saveStatusLabel?: string;
 }

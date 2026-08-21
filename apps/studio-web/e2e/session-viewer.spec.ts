@@ -9,7 +9,7 @@ test.describe("session viewer", () => {
 
     await expect(page.getByTestId("session-top-bar")).toContainText(sessionId);
     await expect(page.getByTestId("scene-canvas")).toBeVisible();
-    await expect(page.getByTestId("status-bar")).toContainText("区块加载:4/4", {
+    await expect(page.getByTestId("status-bar")).toContainText("进度:100%", {
       timeout: 15_000,
     });
 
