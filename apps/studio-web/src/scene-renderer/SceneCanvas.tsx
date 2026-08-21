@@ -17,6 +17,7 @@ import type { PointCloudManifest } from "@hdmap/contracts";
 import { computeFrontView, computeTopView, computeTrajectoryFocusView } from "./cameraControls.js";
 import { buildTrajectoryLine, trajectoryPositions } from "./TrajectoryLine.js";
 import { buildWaypointMarker } from "./WaypointMarker.js";
+import { buildChannelDraftPreview, buildChannelMarker } from "./ChannelMarker.js";
 import { rayFromClientPoint } from "./pickRay.js";
 import { loadStreamingOctree } from "../point-cloud-runtime/loadStreamingOctree.js";
 import { loadFlatPointCloud } from "../point-cloud-runtime/loadFlatPointCloud.js";
@@ -89,6 +90,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const markerGroupRef = useRef<Group | null>(null);
+  const channelDraftGroupRef = useRef<Group | null>(null);
   const pointCloudRef = useRef<PointCloudOctree | null>(null);
   /** manifest.rawPointsUri 存在时的整体加载路径,见 loadFlatPointCloud.ts。 */
   const flatPointCloudRef = useRef<Points | null>(null);
@@ -109,6 +111,10 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     const markerGroup = new Group();
     scene.add(markerGroup);
     markerGroupRef.current = markerGroup;
+
+    const channelDraftGroup = new Group();
+    scene.add(channelDraftGroup);
+    channelDraftGroupRef.current = channelDraftGroup;
 
     const camera = new PerspectiveCamera(60, el.clientWidth / el.clientHeight, 0.1, 100_000);
 
@@ -236,6 +242,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         applyView(computeFrontView(rootBoundingBox));
       } else if (event.key === "2") {
         applyView(computeTopView(rootBoundingBox));
+      } else if (event.key === "Escape") {
+        useToolStore.getState().cancelChannelDraft();
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -314,41 +322,74 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         });
     }
 
+    /**
+     * create-waypoint/create-channel 两个绘制模式共用的贴地拾取逻辑:按当前加载的
+     * 是流式八叉树还是整体加载,分派到 pickGround/pickGroundFlat;都没加载完成时
+     * 返回 null(调用方视为"暂不处理,不产生任何提示")。抽成共享函数避免两个
+     * 模式分支各自重复一遍这段 if/else。
+     */
+    function pickGroundAtClientPoint(clientX: number, clientY: number): GroundPickResult | null {
+      const ray = rayFromClientPoint(camera, renderer.domElement, clientX, clientY);
+      const octreePointCloud = pointCloudRef.current;
+      const flatPointCloud = flatPointCloudRef.current;
+      if (octreePointCloud) {
+        return pickGround(octreePointCloud, renderer, camera, ray);
+      }
+      if (flatPointCloud) {
+        return pickGroundFlat(flatPointCloud, camera, ray);
+      }
+      return null;
+    }
+
     function handleClick(event: MouseEvent) {
       const mode = useToolStore.getState().mode;
-      const ray = rayFromClientPoint(camera, renderer.domElement, event.clientX, event.clientY);
 
       if (mode === "create-waypoint") {
-        // 两个 ref 互斥(见上面 loadFlatPointCloud/loadStreamingOctree 的分支),
-        // 按哪个非空决定走 Potree 的 GPU 拾取通道还是 Three.js Raycaster 退化实现。
-        const octreePointCloud = pointCloudRef.current;
-        const flatPointCloud = flatPointCloudRef.current;
-        let pick: GroundPickResult;
-        if (octreePointCloud) {
-          pick = pickGround(octreePointCloud, renderer, camera, ray);
-        } else if (flatPointCloud) {
-          pick = pickGroundFlat(flatPointCloud, camera, ray);
-        } else {
+        const pick = pickGroundAtClientPoint(event.clientX, event.clientY);
+        if (!pick) {
           return;
         }
         if (!pick.confident) {
           useToolStore.getState().setPickError("无法确定落点,请在点云密集处重试");
           return;
         }
-        useToolStore.getState().startDraft({
-          featureId: crypto.randomUUID(),
-          position: pick.position,
-        });
+        useToolStore.getState().startWaypointDraft(crypto.randomUUID(), pick.position);
         return;
       }
 
+      if (mode === "create-channel") {
+        const pick = pickGroundAtClientPoint(event.clientX, event.clientY);
+        if (!pick) {
+          return;
+        }
+        if (!pick.confident) {
+          useToolStore.getState().setPickError("无法确定落点,请在点云密集处重试");
+          return;
+        }
+        useToolStore.getState().addChannelDraftPoint(pick.position);
+        return;
+      }
+
+      const ray = rayFromClientPoint(camera, renderer.domElement, event.clientX, event.clientY);
       const raycaster = new Raycaster();
+      // 默认 Line 拾取阈值对细线选中过严格;0.3 与本文件 limitZoomToPointCloudSurface
+      // 里 zoomRaycaster.params.Points 用的阈值同一量级,是已经验证过适合这份数据
+      // 尺度的取值。
+      raycaster.params.Line = { threshold: 0.3 };
       raycaster.set(ray.origin, ray.direction);
       const hits = raycaster.intersectObjects(markerGroup.children, true);
       const hitFeatureId = hits.length > 0 ? findFeatureId(hits[0]!.object) : null;
       useToolStore.getState().selectFeature(hitFeatureId);
     }
     renderer.domElement.addEventListener("click", handleClick);
+
+    function handleDblClick() {
+      if (useToolStore.getState().mode !== "create-channel") {
+        return;
+      }
+      useToolStore.getState().finishChannelDraft(crypto.randomUUID());
+    }
+    renderer.domElement.addEventListener("dblclick", handleDblClick);
 
     let frameCount = 0;
     function animate() {
@@ -407,6 +448,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       window.removeEventListener("resize", handleResize);
       window.removeEventListener("keydown", handleKeyDown);
       renderer.domElement.removeEventListener("click", handleClick);
+      renderer.domElement.removeEventListener("dblclick", handleDblClick);
       renderer.domElement.removeEventListener("wheel", limitZoomToPointCloudSurface);
       controls.dispose();
       // 整体加载模式的 geometry/material 是本组件自己 new 出来的(不像流式八叉树
@@ -432,6 +474,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   // 这个坑,useEffectiveFeatures() 是同一个修复模式提取出的可复用 hook。
   const features = useEffectiveFeatures();
   const selectedFeatureId = useToolStore((state) => state.selectedFeatureId);
+  const channelDraftPoints = useToolStore((state) => state.channelDraftPoints);
 
   useEffect(() => {
     const group = markerGroupRef.current;
@@ -440,12 +483,28 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     }
     group.clear();
     for (const feature of features) {
-      if (feature.featureType !== "WAYPOINT") {
-        continue;
+      if (feature.featureType === "WAYPOINT") {
+        group.add(buildWaypointMarker(feature, feature.id === selectedFeatureId));
+      } else if (feature.featureType === "CHANNEL") {
+        group.add(buildChannelMarker(feature, feature.id === selectedFeatureId));
       }
-      group.add(buildWaypointMarker(feature, feature.id === selectedFeatureId));
     }
   }, [features, selectedFeatureId]);
+
+  // 绘制中的 CHANNEL 预览用独立的 group(channelDraftGroupRef,见上方主 useEffect
+  // 新增的场景搭建代码),不混进 markerGroup——markerGroup 只承载"已确认对象",
+  // 每次因为 features 变化被 group.clear() 重建;绘制中预览的生命周期由
+  // channelDraftPoints 独立驱动,混在一起会导致两套更新逻辑互相打断对方的渲染。
+  useEffect(() => {
+    const group = channelDraftGroupRef.current;
+    if (!group) {
+      return;
+    }
+    group.clear();
+    if (channelDraftPoints && channelDraftPoints.length > 0) {
+      group.add(buildChannelDraftPreview(channelDraftPoints));
+    }
+  }, [channelDraftPoints]);
 
   return (
     <div ref={containerRef} data-testid="scene-canvas" style={{ width: "100%", height: "100%" }}>
