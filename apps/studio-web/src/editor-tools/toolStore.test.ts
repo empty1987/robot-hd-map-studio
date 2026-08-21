@@ -1,36 +1,85 @@
 import { act } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { useToolStore } from "./toolStore.js";
+import { finalizeChannelDraftPoints, useToolStore } from "./toolStore.js";
+
+function resetStore() {
+  act(() => {
+    useToolStore.setState({
+      mode: "select",
+      selectedFeatureId: null,
+      draft: null,
+      channelDraftPoints: null,
+      pickError: null,
+    });
+  });
+}
+
+describe("finalizeChannelDraftPoints", () => {
+  it("returns null when there are 0 accumulated points", () => {
+    expect(finalizeChannelDraftPoints([])).toBeNull();
+  });
+
+  it("returns null when there is 1 accumulated point (0 after dropping the dblclick dup)", () => {
+    expect(finalizeChannelDraftPoints([{ x: 0, y: 0, z: 0 }])).toBeNull();
+  });
+
+  it("returns null when there are 2 accumulated points (1 after dropping the dblclick dup)", () => {
+    expect(
+      finalizeChannelDraftPoints([
+        { x: 0, y: 0, z: 0 },
+        { x: 1, y: 1, z: 0 },
+      ]),
+    ).toBeNull();
+  });
+
+  it("drops the last point and returns the rest when there are 3 accumulated points", () => {
+    const p1 = { x: 0, y: 0, z: 0 };
+    const p2 = { x: 1, y: 1, z: 0 };
+    const p3 = { x: 1.01, y: 1.01, z: 0 };
+    expect(finalizeChannelDraftPoints([p1, p2, p3])).toEqual([p1, p2]);
+  });
+
+  it("preserves point order for longer polylines", () => {
+    const p1 = { x: 0, y: 0, z: 0 };
+    const p2 = { x: 1, y: 0, z: 0 };
+    const p3 = { x: 2, y: 0, z: 0 };
+    const p4 = { x: 2.01, y: 0, z: 0 };
+    expect(finalizeChannelDraftPoints([p1, p2, p3, p4])).toEqual([p1, p2, p3]);
+  });
+});
 
 describe("useToolStore", () => {
   afterEach(() => {
-    act(() => {
-      useToolStore.setState({ mode: "select", selectedFeatureId: null, draft: null, pickError: null });
-    });
+    resetStore();
   });
 
-  it("defaults to select mode with nothing selected or drafted", () => {
+  it("defaults to select mode with nothing selected, drafted, or drawn", () => {
     const state = useToolStore.getState();
     expect(state.mode).toBe("select");
     expect(state.selectedFeatureId).toBeNull();
     expect(state.draft).toBeNull();
+    expect(state.channelDraftPoints).toBeNull();
   });
 
-  it("setMode switches mode and clears selection/draft/pickError", () => {
+  it("setMode switches mode and clears selection/draft/pickError/channelDraftPoints", () => {
     act(() => {
       useToolStore.getState().selectFeature("f1");
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
       useToolStore.getState().setMode("create-waypoint");
     });
-    expect(useToolStore.getState().mode).toBe("create-waypoint");
-    expect(useToolStore.getState().selectedFeatureId).toBeNull();
+    const state = useToolStore.getState();
+    expect(state.mode).toBe("create-waypoint");
+    expect(state.selectedFeatureId).toBeNull();
+    expect(state.channelDraftPoints).toBeNull();
   });
 
-  it("startDraft stores the draft and clears any pick error", () => {
+  it("startWaypointDraft stores a WAYPOINT draft and clears any pick error", () => {
     act(() => {
       useToolStore.getState().setPickError("上一次失败");
-      useToolStore.getState().startDraft({ featureId: "f1", position: { x: 1, y: 2, z: 0 } });
+      useToolStore.getState().startWaypointDraft("f1", { x: 1, y: 2, z: 0 });
     });
     expect(useToolStore.getState().draft).toEqual({
+      featureType: "WAYPOINT",
       featureId: "f1",
       position: { x: 1, y: 2, z: 0 },
     });
@@ -39,7 +88,7 @@ describe("useToolStore", () => {
 
   it("clearDraft removes the draft", () => {
     act(() => {
-      useToolStore.getState().startDraft({ featureId: "f1", position: { x: 1, y: 2, z: 0 } });
+      useToolStore.getState().startWaypointDraft("f1", { x: 1, y: 2, z: 0 });
       useToolStore.getState().clearDraft();
     });
     expect(useToolStore.getState().draft).toBeNull();
@@ -55,5 +104,68 @@ describe("useToolStore", () => {
       useToolStore.getState().selectFeature(null);
     });
     expect(useToolStore.getState().selectedFeatureId).toBeNull();
+  });
+
+  it("addChannelDraftPoint accumulates points in order and clears pickError", () => {
+    act(() => {
+      useToolStore.getState().setPickError("上一次失败");
+      useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
+    });
+    expect(useToolStore.getState().channelDraftPoints).toEqual([{ x: 0, y: 0, z: 0 }]);
+    expect(useToolStore.getState().pickError).toBeNull();
+
+    act(() => {
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
+    });
+    expect(useToolStore.getState().channelDraftPoints).toEqual([
+      { x: 0, y: 0, z: 0 },
+      { x: 1, y: 1, z: 0 },
+    ]);
+  });
+
+  it("finishChannelDraft with enough points produces a CHANNEL draft and clears channelDraftPoints", () => {
+    act(() => {
+      useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1.01, y: 1.01, z: 0 });
+      useToolStore.getState().finishChannelDraft("channel-1");
+    });
+    expect(useToolStore.getState().channelDraftPoints).toBeNull();
+    expect(useToolStore.getState().draft).toEqual({
+      featureType: "CHANNEL",
+      featureId: "channel-1",
+      points: [
+        { x: 0, y: 0, z: 0 },
+        { x: 1, y: 1, z: 0 },
+      ],
+    });
+  });
+
+  it("finishChannelDraft with too few points sets a pick error and produces no draft", () => {
+    act(() => {
+      useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
+      useToolStore.getState().finishChannelDraft("channel-1");
+    });
+    expect(useToolStore.getState().channelDraftPoints).toBeNull();
+    expect(useToolStore.getState().draft).toBeNull();
+    expect(useToolStore.getState().pickError).toBe("通道至少需要 2 个落点,已取消本次绘制");
+  });
+
+  it("finishChannelDraft does nothing when no drawing is in progress", () => {
+    act(() => {
+      useToolStore.getState().finishChannelDraft("channel-1");
+    });
+    expect(useToolStore.getState().draft).toBeNull();
+    expect(useToolStore.getState().pickError).toBeNull();
+  });
+
+  it("cancelChannelDraft clears channelDraftPoints without touching draft", () => {
+    act(() => {
+      useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
+      useToolStore.getState().cancelChannelDraft();
+    });
+    expect(useToolStore.getState().channelDraftPoints).toBeNull();
+    expect(useToolStore.getState().draft).toBeNull();
   });
 });
