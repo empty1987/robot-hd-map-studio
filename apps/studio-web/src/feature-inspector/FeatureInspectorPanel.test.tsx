@@ -8,7 +8,13 @@ import { initialRevisionState } from "../revision-store/revisionReducers.js";
 
 function resetStores() {
   act(() => {
-    useToolStore.setState({ mode: "select", selectedFeatureId: null, draft: null, pickError: null });
+    useToolStore.setState({
+      mode: "select",
+      selectedFeatureId: null,
+      draft: null,
+      channelDraftPoints: null,
+      pickError: null,
+    });
     useRevisionStore.setState({ ...initialRevisionState, revisionId: "rev-1", version: 0 });
   });
 }
@@ -23,20 +29,18 @@ describe("FeatureInspectorPanel", () => {
     resetStores();
     render(<FeatureInspectorPanel />);
     expect(screen.queryByTestId("waypoint-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("channel-form")).not.toBeInTheDocument();
   });
 
-  it("renders a create form for a pending draft and enqueues a CREATE_FEATURE on submit", () => {
+  it("renders a create form for a pending WAYPOINT draft and enqueues a CREATE_FEATURE on submit", () => {
     resetStores();
     act(() => {
-      useToolStore.getState().startDraft({ featureId: "f1", position: { x: 1, y: 2, z: 0 } });
+      useToolStore.getState().startWaypointDraft("f1", { x: 1, y: 2, z: 0 });
     });
 
     render(<FeatureInspectorPanel />);
     expect(screen.getByTestId("waypoint-form")).toBeInTheDocument();
 
-    act(() => {
-      screen.getByLabelText("任务类型").dispatchEvent(new Event("focus"));
-    });
     (screen.getByLabelText("任务类型") as HTMLSelectElement).value = "PATROL_POINT";
     (screen.getByLabelText("名称") as HTMLInputElement).value = "gate-1";
     screen.getByLabelText("任务类型").dispatchEvent(new Event("change", { bubbles: true }));
@@ -46,6 +50,32 @@ describe("FeatureInspectorPanel", () => {
     const pending = useRevisionStore.getState().pendingOperations;
     expect(pending).toHaveLength(1);
     expect(pending[0]?.operation.type).toBe("CREATE_FEATURE");
+    expect(useToolStore.getState().draft).toBeNull();
+  });
+
+  it("renders a create form for a pending CHANNEL draft and enqueues a CREATE_FEATURE on submit", () => {
+    resetStores();
+    act(() => {
+      useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1.01, y: 1.01, z: 0 });
+      useToolStore.getState().finishChannelDraft("channel-1");
+    });
+
+    render(<FeatureInspectorPanel />);
+    expect(screen.getByTestId("channel-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("waypoint-form")).not.toBeInTheDocument();
+
+    (screen.getByLabelText("方向") as HTMLSelectElement).value = "FORWARD";
+    screen.getByLabelText("方向").dispatchEvent(new Event("change", { bubbles: true }));
+    screen.getByRole("button", { name: "确认创建" }).click();
+
+    const pending = useRevisionStore.getState().pendingOperations;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.operation.type).toBe("CREATE_FEATURE");
+    expect(
+      (pending[0]?.operation.payload as { featureType?: string }).featureType,
+    ).toBe("CHANNEL");
     expect(useToolStore.getState().draft).toBeNull();
   });
 
@@ -70,10 +100,36 @@ describe("FeatureInspectorPanel", () => {
     expect(screen.getByLabelText("名称")).toHaveValue("existing");
   });
 
-  // 回归测试(问题 2):切换选中对象时不能复用上一个对象残留在表单里的值——
-  // WaypointForm 内部用 useState/defaultValue 只在挂载时读取 initialValues,
-  // 如果 FeatureInspectorPanel 渲染 WaypointForm 时不带 key,React 会在选中对象
-  // 从 A 变成 B 时复用同一个组件实例,表单继续显示 A 的旧值。
+  it("renders an edit form pre-filled from the selected CHANNEL feature", () => {
+    resetStores();
+    const feature = {
+      id: "c1",
+      revisionId: "rev-1",
+      featureType: "CHANNEL",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [1, 2, 0],
+          [3, 4, 0],
+        ],
+      },
+      properties: { direction: "FORWARD", widthMeters: 2.4, speedLimitKph: 8, enabled: true },
+      createdAt: "x",
+      updatedAt: "x",
+    } as SemanticFeature;
+    act(() => {
+      useRevisionStore.setState({ features: [feature] });
+      useToolStore.getState().selectFeature("c1");
+    });
+
+    render(<FeatureInspectorPanel />);
+
+    expect(screen.getByTestId("channel-form")).toBeInTheDocument();
+    expect(screen.getByLabelText("宽度(米)")).toHaveValue(2.4);
+  });
+
+  // 回归测试(问题 2 的同类场景):切换选中对象时不能复用上一个对象残留在
+  // 表单里的值。
   it("resets the form to the newly selected feature's values when switching selection without deselecting", () => {
     resetStores();
     const featureA = {
@@ -102,7 +158,6 @@ describe("FeatureInspectorPanel", () => {
     render(<FeatureInspectorPanel />);
     expect(screen.getByLabelText("名称")).toHaveValue("feature-a");
 
-    // 不经过取消选中,直接切换选中另一个 WAYPOINT。
     act(() => {
       useToolStore.getState().selectFeature("f-b");
     });

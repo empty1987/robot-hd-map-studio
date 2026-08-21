@@ -7,17 +7,28 @@ import {
   buildUpdateWaypointOperation,
   type WaypointFormValues,
 } from "../editor-tools/waypointOperations.js";
+import {
+  buildCreateChannelOperation,
+  buildUpdateChannelOperation,
+  type ChannelFormValues,
+} from "../editor-tools/channelOperations.js";
 import { selectEffectiveFeatures, useRevisionStore } from "../revision-store/useRevisionStore.js";
 import { WaypointForm } from "./WaypointForm.js";
+import { ChannelForm } from "./ChannelForm.js";
 
 interface WaypointGeometry {
   coordinates: [number, number, number];
 }
 
+interface ChannelGeometry {
+  coordinates: [number, number, number][];
+}
+
 /**
- * 拾取产生待确认的新对象、或选中了一个已有 WAYPOINT 时展示对应属性表单;
- * 两者都没有时不渲染任何内容。子阶段 A 只有 WAYPOINT 一种类型,子阶段 B
- * 在这里按 featureType 分派到不同的表单组件。
+ * 拾取/绘制产生待确认的新对象、或选中了一个已有对象时展示对应属性表单;两者都
+ * 没有时不渲染任何内容。按 draft.featureType / selectedFeature.featureType 分派到
+ * 对应的表单组件——ZONE/DOCK/FACILITY(后续切片)在这里追加各自的分支,不改变
+ * 整体结构(见 M1-3B 设计规格"交给后续切片的契约")。
  */
 export function FeatureInspectorPanel() {
   const draft = useToolStore((state) => state.draft);
@@ -31,27 +42,31 @@ export function FeatureInspectorPanel() {
   const rawFeatures = useRevisionStore((state) => state.features);
   const revisionId = useRevisionStore((state) => state.revisionId);
   // selectEffectiveFeatures 每次调用都会为受 pendingOperations 影响的对象新建对象
-  // 字面量(即使字段值没变,引用也不同),如果把它整个当 Zustand 选择器直接订阅,
-  // 每次渲染都会产生"看起来变了"的新数组,导致无限重渲染(React 报 "Maximum update
-  // depth exceeded")。这里只订阅真正会变的原始字段(features/pendingOperations/
-  // revisionId,三者在 revisionReducers 里没被触碰时都保持同一引用),用 useMemo
-  // 收敛到这三者的引用不变时不重新计算,从根源上避免这个问题,而不是靠浅比较兜底。
+  // 字面量,不能直接当 Zustand 选择器订阅(会导致无限重渲染)——只订阅原始字段,
+  // 用 useMemo 收敛引用稳定性,与子阶段 A 保持一致的修复模式。
   const features = useMemo(
     () => selectEffectiveFeatures({ features: rawFeatures, pendingOperations, revisionId }),
     [rawFeatures, pendingOperations, revisionId],
   );
 
   const selectedFeature: SemanticFeature | null = useMemo(
-    () => features.find((f) => f.id === selectedFeatureId && f.featureType === "WAYPOINT") ?? null,
+    () => features.find((f) => f.id === selectedFeatureId) ?? null,
     [features, selectedFeatureId],
   );
 
-  if (draft) {
+  function blockedErrorFor(featureId: string): string | null {
+    const blockedOp = pendingOperations.find(
+      (p) =>
+        p.blocked &&
+        (p.operation.payload as unknown as { featureId?: string }).featureId === featureId,
+    );
+    return blockedOp?.errorMessage ?? null;
+  }
+
+  if (draft?.featureType === "WAYPOINT") {
     return (
       <div data-testid="feature-inspector-panel">
         <WaypointForm
-          // key=draft.featureId:确保切换到不同草稿对象时表单以新的 initialValues
-          // 重新挂载,不会复用上一个草稿残留的内部 state(见问题 2 修复说明)。
           key={draft.featureId}
           mode="create"
           errorMessage={null}
@@ -69,29 +84,67 @@ export function FeatureInspectorPanel() {
     );
   }
 
-  if (selectedFeature) {
+  if (draft?.featureType === "CHANNEL") {
+    return (
+      <div data-testid="feature-inspector-panel">
+        <ChannelForm
+          key={draft.featureId}
+          mode="create"
+          errorMessage={null}
+          onSubmit={(values: ChannelFormValues) => {
+            enqueueOperation(
+              buildCreateChannelOperation(crypto.randomUUID(), draft.featureId, draft.points, values),
+            );
+            clearDraft();
+            setMode("select");
+            selectFeature(draft.featureId);
+          }}
+          onCancel={clearDraft}
+        />
+      </div>
+    );
+  }
+
+  if (selectedFeature?.featureType === "WAYPOINT") {
     const geometry = selectedFeature.geometry as unknown as WaypointGeometry;
     const properties = selectedFeature.properties as unknown as Partial<WaypointFormValues>;
-    const blockedOp = pendingOperations.find(
-      (p) =>
-        p.blocked &&
-        (p.operation.payload as unknown as { featureId?: string }).featureId === selectedFeature.id,
-    );
-
     return (
       <div data-testid="feature-inspector-panel">
         <WaypointForm
-          // key=selectedFeature.id:切换选中对象时强制重新挂载表单,避免 React 复用
-          // 同一位置的组件实例导致内部 state(表单值)残留上一个对象的数据被误保存到
-          // 新对象上(见问题 2 修复说明)。
           key={selectedFeature.id}
           mode="edit"
           initialValues={properties}
-          errorMessage={blockedOp?.errorMessage ?? null}
+          errorMessage={blockedErrorFor(selectedFeature.id)}
           onSubmit={(values) => {
             const [x, y, z] = geometry.coordinates;
             enqueueOperation(
               buildUpdateWaypointOperation(crypto.randomUUID(), selectedFeature.id, { x, y, z }, values),
+            );
+          }}
+          onCancel={() => selectFeature(null)}
+          onDelete={() => {
+            enqueueOperation(buildDeleteFeatureOperation(crypto.randomUUID(), selectedFeature.id));
+            selectFeature(null);
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (selectedFeature?.featureType === "CHANNEL") {
+    const geometry = selectedFeature.geometry as unknown as ChannelGeometry;
+    const properties = selectedFeature.properties as unknown as Partial<ChannelFormValues>;
+    return (
+      <div data-testid="feature-inspector-panel">
+        <ChannelForm
+          key={selectedFeature.id}
+          mode="edit"
+          initialValues={properties}
+          errorMessage={blockedErrorFor(selectedFeature.id)}
+          onSubmit={(values) => {
+            const points = geometry.coordinates.map(([x, y, z]) => ({ x, y, z }));
+            enqueueOperation(
+              buildUpdateChannelOperation(crypto.randomUUID(), selectedFeature.id, points, values),
             );
           }}
           onCancel={() => selectFeature(null)}
