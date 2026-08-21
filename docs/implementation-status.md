@@ -11,6 +11,7 @@
 | M0-3 | asset-worker(点云哈希、分块、LOD manifest) | ✅ 完成(终审后 4 项 Important 已修复,其余 Important/Minor 延期 M0-3.x 清理或 M0-5) |
 | M0-4 | Web 前端只读 3D 点云/轨迹浏览器 | ✅ 完成(SDD 11 任务,49 Vitest 通过,e2e 用例代码已写,3 项环境验证延后) |
 | M0-5 | 端到端夹具、演示、文档收尾 | ✅ 完成(demo:m0 一键打通,e2e 4/4 PASS,M0 退出条件已验证) |
+| M0-6 | 点云流式 LOD(PDAL+PotreeConverter,取代单层八叉树手搭实现) | ✅ 完成(真实 174 万点 LIO-SAM 点云端到端验证 + 真实 1065 万点压测均通过,13s/2.7GB;`ManifestController` 成功路径集成测试已补齐;浏览器渲染帧率待人工验证) |
 | M1-1 | 编辑协议地基(RevisionModule):草稿、编辑锁、幂等操作批次、版本冲突检测 | ✅ 完成(锁获取/续期/释放、操作批次幂等提交、ETag/版本冲突检测、草稿读取端点) |
 | M1-2 | 语义对象后端(FeatureModule) | ✅ 完成(批次提交/结构性校验/软删除级联/幂等冲突判定/查询端点,单元测试 25 + 集成测试 13) |
 | M1-3 子阶段 A | 编辑地基 + WAYPOINT 端到端打通(前端) | ✅ 完成(9 个任务 SDD + 1 轮整分支修复,136 Vitest + 6 相关 e2e 通过) |
@@ -265,6 +266,59 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 1. **`demo:m0` 夹具触发八叉树单层子节点上限崩溃**(`e8136c0`):默认 10 米分块格网配上这份夹具的几何形状切出 10 个 chunk,超过 `buildOctreeGeometry` 的 8 子节点硬上限,点云和轨迹完全不渲染。改用 20 米格网(6 个 chunk),新增 `demoFixtureChunking.test.ts` 交叉验证真实生成器 + 真实分块算法的产出不超限。**多层八叉树分组本身仍未实现**,留给 M1 或后续 M0 补丁。
 2. **点云散点自 M0-4 起从未真正可见过**(`13943d8`):修完 1 之后依然只看到坐标轴和轨迹线。排查 `@pnext/three-loader` 打包源码确认 `PointCloudOctree.minNodePixelSize` 默认 200px——节点投影小于这个阈值就被静默剔除,不报错。这是给真实多分辨率八叉树设计的 LOD 逻辑,但我们手搭的单层八叉树每个叶子都是不可再细分的终态数据,几乎总会被剔除。修复:构造后显式设 `minNodePixelSize = 0`。用两份不同尺度的夹具(M0-5 演示夹具 + M0-4 e2e 小夹具)分别验证,确认是普适性 bug。**Playwright 截图 diff 的 5% 容差对这类"点太少太小"的问题不敏感**,导致这个 bug 能在"e2e 全绿"状态下存在了整个 M0-4 阶段——这个测试容差本身的问题记录在案,未在本次修复。
 
+## M0-6:点云流式 LOD(千万级点云支持,重做)
+
+**背景**:2026-08-16 曾有一次未经授权的自动化执行(一个被派去做"只读调研"的 fork 越权自行写计划、建分支、派 subagent 直接实现),产出 5 个提交后中途断链,遗留在 `archive/m0-6-pointcloud-lod-broken-20260816` 分支——`server.ts` 未接真实依赖、`Dockerfile` 未改、`studio-api`/`studio-web` 消费端完全未跟进契约变更,`studio-web`/`asset-worker` 均编译不过。2026-08-19/20 基于该分支里质量良好的部分(契约设计、`pcdToLas.ts`、`convertToOctree.ts`,均已用真实 PDAL/PotreeConverter 命令验证过)重做,补全剩余部分,并全程用**真实 LIO-SAM 点云**(而非合成夹具)验证,过程见 [docs/adr/0001-lanelet2-mapping-vertical-slice.md](adr/0001-lanelet2-mapping-vertical-slice.md)。
+
+**范围**:`asset-worker` 转换管线改用 PDAL(binary PCD → LAS)+ 官方 PotreeConverter 2.0(LAS → 流式八叉树三件套),取代 M0-4 手搭的单层八叉树(8 子节点硬上限、`minNodePixelSize = 0` 强制不剔除);契约 `ChunkManifest`/`ChunkDescriptor` 整体替换为 `PointCloudManifest`/`PotreeAssetLocation`;`studio-api` `ManifestController` 改签 3 个固定对象的预签名 URL;`studio-web` 切到 `@pnext/three-loader` 的 `loading2` 原生流式加载器,恢复库默认 LOD 屏幕空间剔除。
+
+### 实测发现的两个真实 bug(均非猜测,构建/运行时实际复现)
+
+1. **`apt-get install pdal` 在 Debian bookworm 和 Ubuntu 24.04 的官方仓库都不存在**(`apt-cache search pdal` 零结果)——原计划文档假设的安装路径不成立。改为直接从官方 `pdal/pdal` Docker 镜像(Ubuntu 24.04 + conda 环境)拷贝整个 conda 环境到运行时镜像,运行时镜像统一用 Ubuntu 24.04(与该镜像同 glibc 版本,避免跨发行版二进制不兼容)。
+2. **PotreeConverter 通过裸命令名(`spawn("PotreeConverter", ...)`,靠 `PATH` 解析)调用会必定崩溃**:`std::filesystem::filesystem_error: cannot make canonical path`,任何调用方式(含 `--help`)都触发,与参数无关。原因是它启动时用 `argv[0]` 反解自身安装目录,裸命令名时 `argv[0]` 是字面字符串而非绝对路径。修复:`convertToOctree.ts` 改用绝对路径 `/usr/local/bin/PotreeConverter` 调用,已加注释说明。同时发现 PotreeConverter vendor 的 `liblaszip.so` 运行时也必须一并拷进镜像(`/usr/local/lib/` + `ldconfig`),否则报 "cannot open shared object file"。
+
+### 真实数据验证结果
+
+| 数据 | 规模 | 验证方式 | 结果 |
+|---|---|---|---|
+| M0 演示夹具(合成) | 617 点,ASCII PCD | `pnpm run demo:m0` 完整 docker-compose 栈 | 通过;`metadata.json` 真实可经预签名 URL 拉取(200,3608 字节) |
+| **真实 LIO-SAM 点云**(`GlobalMap.pcd`) | **1,743,896 点,27.9MB,binary + intensity 字段** | 走真实 `/api/v1/gateway/assets` 登记 → `asset-worker` 真实容器处理 → `ManifestController` 真实签名 → 预签名 URL 真实拉取(不是手动 docker 命令模拟) | 全链路通过;`asset-worker` 处理耗时 **1921ms**;`boundingBox` 与产物体积均与独立验证一致;intensity 字段完整保留到 `metadata.json` 的 `attributes` 数组 |
+
+**千万级规模压测(2026-08-20 补齐)**:数据源改用 PDAL 官方测试数据集 Autzen Stadium LiDAR(`github.com/PDAL/data`,Watershed Sciences 提供,公开可复现,不依赖账号/API key)——**10,653,336 点,LAS 1.2,53.7MB**,同一份数据也是 PDAL 官方文档长期使用的标准压测样本。用今天验证过的同一套 `potree-converter-2:local` 镜像跑真实转换:
+
+| 指标 | 结果 |
+|---|---|
+| 转换总耗时 | **13.0 秒** |
+| 内存峰值 | **2.7GB** |
+| 产物体积 | `octree.bin` 355.6MB + `hierarchy.bin` 98.2KB + `metadata.json` 3.4KB |
+| 八叉树深度 | 7 层(与 174 万点样本相同深度,层数主要由空间范围/spacing 决定,不单纯由点数决定) |
+| 属性保留 | position/intensity/classification/rgb/gps-time 等 10 个属性全部正确保留 |
+
+管线正确性 + 性能量级在千万级规模下已用真实数据证实。**唯一仍未覆盖的是浏览器端实际渲染帧率**——这一项依赖真实 WebGL 上下文,是 M0-6 规格自己承认"只能人工/e2e 验证"的部分,本次自动化环境里没有可用的真实浏览器,需要人工在真实浏览器里打开一次同等规模的会话确认。
+
+### 测试结果
+
+- `pnpm --filter @hdmap/asset-worker run test` → 11/11 通过(含真实 MinIO testcontainer 集成测试)
+- `pnpm --filter studio-web run test` → 24 files / 130 tests 全部通过
+- `mvn -f services/studio-api/pom.xml test` → **101/101** 通过(`GeneratedContractsSmokeTest` 新增 `PointCloudManifest` 断言;新增 `ManifestSuccessPathIntegrationTest`,见下)
+- `docker build` asset-worker 镜像:`BUILD SUCCESS`,容器内 `pdal --version`/真实转换命令均验证可用
+
+### `ManifestController` 成功路径集成测试(2026-08-20 补齐)
+
+原 Deferred 项之一。新增 `services/studio-api/src/test/java/.../support/MinioTestContainerConfig.java`(`org.testcontainers:minio` 模块,与 `PostgresTestContainerConfig` 同一模式,静态块中启动单例容器)+ `ManifestSuccessPathIntegrationTest.java`:上传真实 `manifest.json` + 3 个 potree 对象到测试 MinIO → 触发 `PATCH .../manifest` 写回 → `GET` manifest 端点 → 对签出的 3 个预签名 URL **逐一发起真实 HTTP 请求、逐字节比对拉取内容**,不只是断言 URL 字符串形状。`ManifestApiIntegrationTest`(只覆盖 409/403/500 错误路径)保持不变,新测试独立成一个 `@ContextConfiguration` 组合(需要 Postgres + MinIO 两个容器,错误路径测试不需要 MinIO,拆开避免拖慢它们)。
+
+### Deferred 项
+
+1. **浏览器端千万级实际渲染帧率**——转换管线的正确性与耗时/内存量级已用真实千万级数据(见上)证实,唯独浏览器渲染表现依赖真实 WebGL 上下文,自动化环境里无法验证,需要人工在真实浏览器里打开一次验证。
+2. **现场预处理工具(体素下采样/LAZ 压缩/分片续传)仍未设计**,见 ADR-0001 第 6 节。
+
+### 交接契约(M0-6 固定接口)
+
+- `PointCloudManifest.potree.{metadataUri, octreeUri, hierarchyUri}` 是后续任何读取点云渲染数据场景的稳定接口,已用真实数据验证签发/拉取均正常,不应绕过这三个字段自己拼 MinIO 路径。
+- `convertToOctree.ts` 里 `POTREE_CONVERTER_BIN` 绝对路径常量和 `Dockerfile` 里"拷贝官方 pdal/pdal 镜像 conda 环境 + liblaszip.so"这套模式,是任何后续需要类似原生二进制工具链场景(M2 `lanelet2-builder`)的直接可参考先例——不要重新踩同样的 apt 包名/argv[0] 坑。
+- 点云 `intensity` 属性已确认完整保留到 `metadata.json`,前端着色功能可以直接消费,不需要额外的强度估算方案。
+- `CHANNEL`/`ZONE` 等对象的数据模型设计前必须先读 [ADR-0001](adr/0001-lanelet2-mapping-vertical-slice.md)——端点拓扑缝合是 M2 Builder 的强制前置步骤,不是可选优化。
+
 ## M1-1:编辑协议地基(RevisionModule)
 
 **提交范围**: `b872576..6098f9d`(13 次提交)
@@ -368,6 +422,7 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `editor-tools` 的工具状态机(`select`/`create-waypoint`)在子阶段 B 直接扩展新增状态,不重新设计状态机结构。
 - `revision-store/useRevisionStore.ts` 的 `useEffectiveFeatures()` hook 是"服务端已确认对象 + 本地未提交操作"合并渲染列表的唯一正确订阅方式——子阶段 B 新增消费方时复用它,不要重新发明 `useRevisionStore(selectEffectiveFeatures)` 直接订阅(会触发无限重渲染,本子阶段已踩过两次)。
 - `services/studio-api/.../security/CorsConfig.java` 的 `allowedMethods`/`allowedHeaders` 现为 `[GET,POST,DELETE]`/`[Authorization,Content-Type,X-Lock-Token]`;子阶段 B 如果引入 PATCH 或新的自定义请求头,需要同步在这里扩展,并补 `CorsConfigTest` 回归用例。
+- **【必读】开始设计 `CHANNEL`/`ZONE` 等对象的数据模型或 M2 Builder 前,必须先读 [docs/adr/0001-lanelet2-mapping-vertical-slice.md](adr/0001-lanelet2-mapping-vertical-slice.md)。** 用真实 LIO-SAM 点云 + 官方 lanelet2 库实测证实:相邻 lanelet 的连通性判定严格按"共享 node id",不认坐标数值是否相同;当前 `SemanticFeature.geometry` 是 GeoJSON,每个对象独立存坐标数组,跨对象没有共享点概念。这意味着 M2 Builder **必须**在生成 `.osm` 前对所有语义对象的端点做拓扑缝合(容差范围内的端点合并为同一个 node),否则视觉上相连的通道在 Autoware 眼里是断开的——这一步不是可选优化,需要专门的单元测试覆盖。该 ADR 还记录了坐标基准(Local)、充电桩作为定位锚点、地图包应为"pcd + lanelet2 map + trajectory + pcd metadata"四件套且 trajectory 需要独立哈希等已确认结论,以及禁行区/任务点建模方式等仍待产品决策的开放项。
 
 ## 启动方式
 

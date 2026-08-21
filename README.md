@@ -41,7 +41,7 @@ docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env
 
 dev profile 下可通过 `POST /api/v1/dev/tokens` 签发测试 JWT 令牌(5 角色)。
 
-### M0-3:asset-worker(点云分块 + manifest 写回)
+### M0-3:asset-worker(点云 manifest 写回,M0-6 起改用 PDAL+PotreeConverter 流式八叉树)
 
 新增 `asset-worker`(Node 20 / TypeScript / Fastify),与 `studio-api` 分进程,通过 HTTP 被显式触发(M0 阶段替代真实任务队列)。整栈(postgres + minio + studio-api + asset-worker)可一键启动:
 
@@ -80,15 +80,15 @@ mvn -f services/studio-api/pom.xml test
 #   SecurityBaselineTest(2) + SessionApiIntegrationTest(3) + StudioApiApplicationTests(1)
 
 pnpm --filter @hdmap/asset-worker run test
-# 9 tests, 0 failures:
-#   chunking(3) + pcdParser(2) + processAsset.integration(4,含真实 MinIO testcontainer)
+# 11 tests, 0 failures:
+#   pcdToLas(3) + convertToOctree(3) + processAsset.integration(5,含真实 MinIO testcontainer)
 ```
 
-`asset-worker` 通过 `POST /internal/process-asset` 被触发(端口 4000,已发布到宿主机,供 M0-5 端到端夹具脚本调用):校验点云 sha256 与轨迹结构 → 网格分块(M0 单一 LOD)→ 分块与 manifest 写入 MinIO → `PATCH /api/v1/gateway/assets/{assetId}/manifest` 回写 `studio-api`。studio-api 侧 `GET /api/v1/map-sessions/{sessionId}/point-cloud/manifest` 返回带短时预签名 URL(TTL 15 分钟)的分块清单;manifest 未就绪时返回 `409 MANIFEST_NOT_READY`。
+`asset-worker` 通过 `POST /internal/process-asset` 被触发(端口 4000,已发布到宿主机,供 M0-5 端到端夹具脚本调用):校验点云 sha256 与轨迹结构 → PDAL 把 PCD 转成 LAS → 官方 PotreeConverter 2.0 转成流式八叉树(`metadata.json`+`octree.bin`+`hierarchy.bin`)→ 三个文件与 manifest 写入 MinIO → `PATCH /api/v1/gateway/assets/{assetId}/manifest` 回写 `studio-api`。studio-api 侧 `GET /api/v1/map-sessions/{sessionId}/point-cloud/manifest` 返回带短时预签名 URL(TTL 15 分钟)的 `PointCloudManifest`(3 个 potree URI + boundingBox + trajectory);manifest 未就绪时返回 `409 MANIFEST_NOT_READY`。已用真实 174 万点 LIO-SAM 点云验证全链路,详见 `docs/implementation-status.md` 的 M0-6 章节。
 
 ### M0-4:Web 前端只读 3D 点云/轨迹浏览器(`apps/studio-web`)
 
-新增 React 19 + TypeScript + Vite 前端,通过 Potree 内存八叉树 + Three.js 渲染 M0-3 产出的分块点云与轨迹。M0 阶段为只读浏览,不含编辑工具。
+新增 React 19 + TypeScript + Vite 前端,通过 `@pnext/three-loader` 的 `loading2` 原生流式加载器 + Three.js 渲染 asset-worker 产出的流式八叉树与轨迹,按相机距离/屏幕误差动态加载/卸载节点(M0-6 起,取代早期手搭单层八叉树)。M0 阶段为只读浏览,不含编辑工具。
 
 ```bash
 # 1. 安装依赖(若首次)
@@ -111,10 +111,10 @@ pnpm --filter studio-web run dev
 ```bash
 # Vitest 单元/集成测试
 pnpm --filter studio-web run test
-# 49 tests, 0 failures:
+# 24 test files, 130 tests, 0 failures:
 #   api-client(错误映射/describeApiError) + session-shell(URL 解析/会话门控) +
-#   useManifest(退避轮询) + useChunkLoader(退避重试) +
-#   PointCloudLoader(端到端编排) + 状态 store
+#   useManifest(退避轮询) + loadStreamingOctree(getUrl 文件名映射) +
+#   编辑工具/属性检查器/revision-store(M1-3A) + 状态 store
 
 # TypeScript 严格模式类型检查
 pnpm --filter studio-web run typecheck
@@ -152,7 +152,7 @@ pnpm --filter studio-web run dev
 # 4. 用 VIEWER_URL 在浏览器中打开,查看只读 3D 点云与轨迹
 ```
 
-`demo:m0` 做了什么:构建并启动 PostGIS + MinIO + studio-api + asset-worker + minio-init 五个容器 → 等待健康检查 → 建桶/上传夹具/创建项目会话/登记资产/触发分块处理。`minio-init` 是一次性服务,自动创建 MinIO bucket,保证整栈从零启动时不会因 bucket 不存在而失败。
+`demo:m0` 做了什么:构建并启动 PostGIS + MinIO + studio-api + asset-worker + minio-init 五个容器 → 等待健康检查 → 建桶/上传夹具/创建项目会话/登记资产/触发 PDAL+PotreeConverter 转换处理。`minio-init` 是一次性服务,自动创建 MinIO bucket,保证整栈从零启动时不会因 bucket 不存在而失败。
 
 夹具文件位于 `docs/fixtures/demo-park-a/`(程序化生成的去标识化合成数据,617 点 + 21 帧轨迹),是蓝图 9.1 `docs/fixtures/` 目录约定的"去标识化小型测试点云及地图基线"落地。
 
