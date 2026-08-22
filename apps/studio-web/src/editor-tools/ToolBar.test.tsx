@@ -21,7 +21,7 @@ describe("ToolBar", () => {
     resetStore();
   });
 
-  it("renders select/create-waypoint/create-channel buttons, select active by default", () => {
+  it("renders select/create-waypoint/create-channel/create-dock buttons, select active by default", () => {
     render(<ToolBar />);
     expect(screen.getByRole("button", { name: "选择" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "创建任务点" })).toHaveAttribute(
@@ -29,6 +29,10 @@ describe("ToolBar", () => {
       "false",
     );
     expect(screen.getByRole("button", { name: "创建通道" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: "创建停靠点" })).toHaveAttribute(
       "aria-pressed",
       "false",
     );
@@ -44,6 +48,12 @@ describe("ToolBar", () => {
     render(<ToolBar />);
     screen.getByRole("button", { name: "创建通道" }).click();
     expect(useToolStore.getState().mode).toBe("create-channel");
+  });
+
+  it("clicking 创建停靠点 switches the tool store mode", () => {
+    render(<ToolBar />);
+    screen.getByRole("button", { name: "创建停靠点" }).click();
+    expect(useToolStore.getState().mode).toBe("create-dock");
   });
 
   it("shows the pick error as an alert when set", () => {

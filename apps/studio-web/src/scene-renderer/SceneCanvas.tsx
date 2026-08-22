@@ -324,9 +324,9 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     }
 
     /**
-     * create-waypoint/create-channel 两个绘制模式共用的贴地拾取逻辑:按当前加载的
+     * create-waypoint/create-channel/create-dock 三个绘制模式共用的贴地拾取逻辑:按当前加载的
      * 是流式八叉树还是整体加载,分派到 pickGround/pickGroundFlat;都没加载完成时
-     * 返回 null(调用方视为"暂不处理,不产生任何提示")。抽成共享函数避免两个
+     * 返回 null(调用方视为"暂不处理,不产生任何提示")。抽成共享函数避免三个
      * 模式分支各自重复一遍这段 if/else。
      */
     function pickGroundAtClientPoint(clientX: number, clientY: number): GroundPickResult | null {
