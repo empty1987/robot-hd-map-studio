@@ -27,6 +27,12 @@ import {
   type FacilityFormValues,
 } from "../editor-tools/facilityOperations.js";
 import { FacilityForm } from "./FacilityForm.js";
+import {
+  buildCreateZoneOperation,
+  buildUpdateZoneOperation,
+  type ZoneFormValues,
+} from "../editor-tools/zoneOperations.js";
+import { ZoneForm } from "./ZoneForm.js";
 
 interface WaypointGeometry {
   coordinates: [number, number, number];
@@ -42,6 +48,14 @@ interface DockGeometry {
 
 interface FacilityGeometry {
   coordinates: [number, number, number][];
+}
+
+/**
+ * Polygon 几何:coordinates 是"环的数组",coordinates[0] 为外环
+ * (已闭合的 [x,y,z] 三元组数组,首尾坐标相同)。
+ */
+interface ZoneGeometry {
+  coordinates: [number, number, number][][];
 }
 
 /**
@@ -167,6 +181,27 @@ export function FeatureInspectorPanel() {
     );
   }
 
+  if (draft?.featureType === "ZONE") {
+    return (
+      <div data-testid="feature-inspector-panel">
+        <ZoneForm
+          key={draft.featureId}
+          mode="create"
+          errorMessage={null}
+          onSubmit={(values: ZoneFormValues) => {
+            enqueueOperation(
+              buildCreateZoneOperation(crypto.randomUUID(), draft.featureId, draft.points, values),
+            );
+            clearDraft();
+            setMode("select");
+            selectFeature(draft.featureId);
+          }}
+          onCancel={clearDraft}
+        />
+      </div>
+    );
+  }
+
   if (selectedFeature?.featureType === "WAYPOINT") {
     const geometry = selectedFeature.geometry as unknown as WaypointGeometry;
     const properties = selectedFeature.properties as unknown as Partial<WaypointFormValues>;
@@ -259,6 +294,33 @@ export function FeatureInspectorPanel() {
             const points = geometry.coordinates.map(([x, y, z]) => ({ x, y, z }));
             enqueueOperation(
               buildUpdateFacilityOperation(crypto.randomUUID(), selectedFeature.id, points, values),
+            );
+          }}
+          onCancel={() => selectFeature(null)}
+          onDelete={() => {
+            enqueueOperation(buildDeleteFeatureOperation(crypto.randomUUID(), selectedFeature.id));
+            selectFeature(null);
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (selectedFeature?.featureType === "ZONE") {
+    const geometry = selectedFeature.geometry as unknown as ZoneGeometry;
+    const properties = selectedFeature.properties as unknown as Partial<ZoneFormValues>;
+    return (
+      <div data-testid="feature-inspector-panel">
+        <ZoneForm
+          key={selectedFeature.id}
+          mode="edit"
+          initialValues={properties}
+          errorMessage={blockedErrorFor(selectedFeature.id)}
+          onSubmit={(values) => {
+            // 存档的 ZONE geometry 外环本就闭合(创建时已闭合),update 时原样取 coordinates[0]
+            const points = geometry.coordinates[0].map(([x, y, z]) => ({ x, y, z }));
+            enqueueOperation(
+              buildUpdateZoneOperation(crypto.randomUUID(), selectedFeature.id, points, values),
             );
           }}
           onCancel={() => selectFeature(null)}

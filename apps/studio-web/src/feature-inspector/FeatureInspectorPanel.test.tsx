@@ -13,6 +13,8 @@ function resetStores() {
       selectedFeatureId: null,
       draft: null,
       channelDraftPoints: null,
+      facilityDraftPoints: null,
+      zoneDraftPoints: null,
       pickError: null,
     });
     useRevisionStore.setState({ ...initialRevisionState, revisionId: "rev-1", version: 0 });
@@ -132,6 +134,37 @@ describe("FeatureInspectorPanel", () => {
     expect(useToolStore.getState().draft).toBeNull();
   });
 
+  it("renders a create form for a pending ZONE draft and enqueues a CREATE_FEATURE on submit", () => {
+    resetStores();
+    act(() => {
+      useToolStore.getState().setMode("create-zone");
+      useToolStore.getState().addZoneDraftPoint({ x: 0, y: 0, z: 0 });
+      useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
+      useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
+      // 模拟双击:第二次 click 已追加重复点,finishZoneDraft 去掉最后一个双击重复点
+      useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
+      useToolStore.getState().finishZoneDraft("zone-1");
+    });
+
+    render(<FeatureInspectorPanel />);
+    expect(screen.getByTestId("zone-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("waypoint-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("channel-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dock-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("facility-form")).not.toBeInTheDocument();
+
+    (screen.getByLabelText("类型") as HTMLSelectElement).value = "NO_GO_ZONE";
+    screen.getByLabelText("类型").dispatchEvent(new Event("change", { bubbles: true }));
+    screen.getByRole("button", { name: "确认创建" }).click();
+
+    const pending = useRevisionStore.getState().pendingOperations;
+    expect(pending).toHaveLength(1);
+    expect(
+      (pending[0]?.operation.payload as { featureType?: string }).featureType,
+    ).toBe("ZONE");
+    expect(useToolStore.getState().draft).toBeNull();
+  });
+
   it("renders an edit form pre-filled from the selected WAYPOINT feature", () => {
     resetStores();
     const feature = {
@@ -236,6 +269,31 @@ describe("FeatureInspectorPanel", () => {
     expect(screen.getByTestId("facility-form")).toBeInTheDocument();
     expect(screen.getByLabelText("类型")).toHaveValue("SPEED_BUMP");
     expect(screen.getByLabelText("风险等级")).toHaveValue("HIGH");
+  });
+
+  it("renders an edit form pre-filled from the selected ZONE feature", () => {
+    resetStores();
+    const feature = {
+      id: "zone-1",
+      revisionId: "rev-1",
+      featureType: "ZONE",
+      geometry: {
+        type: "Polygon",
+        coordinates: [[[0, 0, 0], [3, 0, 0], [3, 3, 0], [0, 0, 0]]],
+      },
+      properties: { zoneType: "NO_GO_ZONE", enabled: true, speedLimitKph: 15 },
+      createdAt: "x",
+      updatedAt: "x",
+    } as SemanticFeature;
+    act(() => {
+      useRevisionStore.setState({ features: [feature] });
+      useToolStore.getState().selectFeature("zone-1");
+    });
+
+    render(<FeatureInspectorPanel />);
+
+    expect(screen.getByTestId("zone-form")).toBeInTheDocument();
+    expect(screen.getByLabelText("类型")).toHaveValue("NO_GO_ZONE");
   });
 
   it("resets the form to the newly selected feature's values when switching selection without deselecting", () => {
