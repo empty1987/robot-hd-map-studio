@@ -1,6 +1,7 @@
 import { create } from "zustand";
+import { finalizeFacilityDraftPoints } from "./facilityOperations.js";
 
-export type ToolMode = "select" | "create-waypoint" | "create-channel" | "create-dock";
+export type ToolMode = "select" | "create-waypoint" | "create-channel" | "create-dock" | "create-facility";
 
 export interface GroundPosition {
   x: number;
@@ -26,7 +27,13 @@ export interface PendingDockDraft {
   position: GroundPosition;
 }
 
-export type PendingDraft = PendingWaypointDraft | PendingChannelDraft | PendingDockDraft;
+export interface PendingFacilityDraft {
+  featureType: "FACILITY";
+  featureId: string;
+  points: GroundPosition[];
+}
+
+export type PendingDraft = PendingWaypointDraft | PendingChannelDraft | PendingDockDraft | PendingFacilityDraft;
 
 /**
  * 双击结束绘制时,浏览器会先派发两次 click 再派发 dblclick——第二次 click 已经
@@ -49,6 +56,9 @@ interface ToolStoreState {
    * 时恒为 null。与 draft 严格分离:只有 draft 非空时 feature-inspector 才弹表单,
    * 否则用户每点一次地面就会弹一次表单,体验不可用(见 M1-3B 设计规格全局约束)。 */
   channelDraftPoints: GroundPosition[] | null;
+  /** FACILITY 绘制中、尚未双击确认的累计落点;与 channelDraftPoints 同构,
+   * 与 draft 严格分离(见 channelDraftPoints 注释)。 */
+  facilityDraftPoints: GroundPosition[] | null;
   /** 拾取失败(pickGround confident:false)或绘制点数不足时的用户提示。 */
   pickError: string | null;
   setMode: (mode: ToolMode) => void;
@@ -61,6 +71,12 @@ interface ToolStoreState {
   finishChannelDraft: (featureId: string) => void;
   /** Escape 取消绘制中的通道,不产生任何操作,不影响已存在的 draft。 */
   cancelChannelDraft: () => void;
+  addFacilityDraftPoint: (position: GroundPosition) => void;
+  /** 双击结束 FACILITY 绘制:按 finalizeFacilityDraftPoints 去掉双击重复点,
+   * 点数足够则产生 draft,不够则清空并提示错误。 */
+  finishFacilityDraft: (featureId: string) => void;
+  /** Escape 取消绘制中的设施线,不产生任何操作,不影响已存在的 draft。 */
+  cancelFacilityDraft: () => void;
   clearDraft: () => void;
   setPickError: (message: string | null) => void;
 }
@@ -75,9 +91,10 @@ export const useToolStore = create<ToolStoreState>((set, get) => ({
   selectedFeatureId: null,
   draft: null,
   channelDraftPoints: null,
+  facilityDraftPoints: null,
   pickError: null,
   setMode: (mode) =>
-    set({ mode, selectedFeatureId: null, draft: null, pickError: null, channelDraftPoints: null }),
+    set({ mode, selectedFeatureId: null, draft: null, pickError: null, channelDraftPoints: null, facilityDraftPoints: null }),
   selectFeature: (selectedFeatureId) => set({ selectedFeatureId }),
   startWaypointDraft: (featureId, position) =>
     set({ draft: { featureType: "WAYPOINT", featureId, position }, pickError: null }),
@@ -107,6 +124,30 @@ export const useToolStore = create<ToolStoreState>((set, get) => ({
     });
   },
   cancelChannelDraft: () => set({ channelDraftPoints: null }),
+  addFacilityDraftPoint: (position) =>
+    set((state) => ({
+      facilityDraftPoints: state.facilityDraftPoints
+        ? [...state.facilityDraftPoints, position]
+        : [position],
+      pickError: null,
+    })),
+  finishFacilityDraft: (featureId) => {
+    const points = get().facilityDraftPoints;
+    if (!points) {
+      return;
+    }
+    const finalized = finalizeFacilityDraftPoints(points);
+    if (!finalized) {
+      set({ facilityDraftPoints: null, pickError: "设施至少需要 2 个落点,已取消本次绘制" });
+      return;
+    }
+    set({
+      facilityDraftPoints: null,
+      pickError: null,
+      draft: { featureType: "FACILITY", featureId, points: finalized },
+    });
+  },
+  cancelFacilityDraft: () => set({ facilityDraftPoints: null }),
   clearDraft: () => set({ draft: null }),
   setPickError: (pickError) => set({ pickError }),
 }));

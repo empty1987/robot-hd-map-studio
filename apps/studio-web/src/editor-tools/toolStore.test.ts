@@ -1,4 +1,4 @@
-import { act } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { finalizeChannelDraftPoints, useToolStore } from "./toolStore.js";
 
@@ -9,6 +9,7 @@ function resetStore() {
       selectedFeatureId: null,
       draft: null,
       channelDraftPoints: null,
+      facilityDraftPoints: null,
       pickError: null,
     });
   });
@@ -180,5 +181,46 @@ describe("useToolStore", () => {
     });
     expect(useToolStore.getState().channelDraftPoints).toBeNull();
     expect(useToolStore.getState().draft).toBeNull();
+  });
+
+  describe("FACILITY 草稿", () => {
+    it("多点累计 + 双击去重后产生 draft", () => {
+      const { result } = renderHook(() => useToolStore());
+      act(() => result.current.setMode("create-facility"));
+      act(() => result.current.addFacilityDraftPoint({ x: 1, y: 2, z: 3 }));
+      act(() => result.current.addFacilityDraftPoint({ x: 4, y: 5, z: 6 }));
+      // 模拟双击:第二次 click 已追加点,finishFacilityDraft 去掉最后一个双击重复点
+      act(() => result.current.addFacilityDraftPoint({ x: 4, y: 5, z: 6 }));
+      act(() => result.current.finishFacilityDraft("f1"));
+      expect(result.current.draft).toEqual({
+        featureType: "FACILITY",
+        featureId: "f1",
+        points: [
+          { x: 1, y: 2, z: 3 },
+          { x: 4, y: 5, z: 6 },
+        ],
+      });
+      expect(result.current.facilityDraftPoints).toBeNull();
+    });
+
+    it("finishFacilityDraft 点数不足时清空并提示", () => {
+      const { result } = renderHook(() => useToolStore());
+      act(() => result.current.setMode("create-facility"));
+      act(() => result.current.addFacilityDraftPoint({ x: 1, y: 2, z: 3 }));
+      act(() => result.current.addFacilityDraftPoint({ x: 4, y: 5, z: 6 }));
+      // 只有 2 个点,双击去掉 1 个后剩 1 个 < 2
+      act(() => result.current.finishFacilityDraft("f1"));
+      expect(result.current.draft).toBeNull();
+      expect(result.current.facilityDraftPoints).toBeNull();
+      expect(result.current.pickError).toContain("2 个落点");
+    });
+
+    it("cancelFacilityDraft 清空绘制中状态", () => {
+      const { result } = renderHook(() => useToolStore());
+      act(() => result.current.setMode("create-facility"));
+      act(() => result.current.addFacilityDraftPoint({ x: 1, y: 2, z: 3 }));
+      act(() => result.current.cancelFacilityDraft());
+      expect(result.current.facilityDraftPoints).toBeNull();
+    });
   });
 });
