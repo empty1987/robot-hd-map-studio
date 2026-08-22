@@ -10,6 +10,7 @@ function resetStore() {
       draft: null,
       channelDraftPoints: null,
       facilityDraftPoints: null,
+      zoneDraftPoints: null,
       pickError: null,
     });
   });
@@ -221,6 +222,60 @@ describe("useToolStore", () => {
       act(() => result.current.addFacilityDraftPoint({ x: 1, y: 2, z: 3 }));
       act(() => result.current.cancelFacilityDraft());
       expect(result.current.facilityDraftPoints).toBeNull();
+    });
+  });
+
+  describe("ZONE 草稿", () => {
+    it("create-zone 多点累计 + 双击去重闭合后产生 ZONE draft", () => {
+      act(() => {
+        useToolStore.getState().setMode("create-zone");
+        useToolStore.getState().addZoneDraftPoint({ x: 0, y: 0, z: 0 });
+        useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
+        useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
+        // 第 4 个点模拟浏览器 dblclick 事件之前派发的第 2 次 click(末点重复),
+        // finalizeZoneDraftPoints 的 slice(0,-1) 依赖此重复点存在才正确去重。
+        useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
+      });
+      expect(useToolStore.getState().zoneDraftPoints).toHaveLength(4);
+      act(() => {
+        useToolStore.getState().finishZoneDraft("z-1");
+      });
+      const draft = useToolStore.getState().draft;
+      expect(draft).toEqual({
+        featureType: "ZONE",
+        featureId: "z-1",
+        points: [
+          { x: 0, y: 0, z: 0 },
+          { x: 3, y: 0, z: 0 },
+          { x: 3, y: 3, z: 0 },
+          { x: 0, y: 0, z: 0 },
+        ],
+      });
+      expect(useToolStore.getState().zoneDraftPoints).toBeNull();
+    });
+
+    it("create-zone 点数不足清空并提示", () => {
+      act(() => {
+        useToolStore.getState().setMode("create-zone");
+        useToolStore.getState().addZoneDraftPoint({ x: 0, y: 0, z: 0 });
+        useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
+        // 末点重复模拟 dblclick 前的第二次 click(真实流程:2 顶点 + 双击)
+        useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
+        useToolStore.getState().finishZoneDraft("z-1");
+      });
+      // finalize:[p1,p2,p2]→slice(0,-1)→[p1,p2]→闭合→[p1,p2,p1]=3<4→null
+      expect(useToolStore.getState().draft).toBeNull();
+      expect(useToolStore.getState().zoneDraftPoints).toBeNull();
+      expect(useToolStore.getState().pickError).toContain("区域至少需要 3 个落点");
+    });
+
+    it("cancelZoneDraft 清空", () => {
+      act(() => {
+        useToolStore.getState().setMode("create-zone");
+        useToolStore.getState().addZoneDraftPoint({ x: 0, y: 0, z: 0 });
+        useToolStore.getState().cancelZoneDraft();
+      });
+      expect(useToolStore.getState().zoneDraftPoints).toBeNull();
     });
   });
 });
