@@ -18,6 +18,7 @@ import { computeFrontView, computeTopView, computeTrajectoryFocusView } from "./
 import { buildTrajectoryLine, trajectoryPositions } from "./TrajectoryLine.js";
 import { buildWaypointMarker } from "./WaypointMarker.js";
 import { buildChannelDraftPreview, buildChannelMarker } from "./ChannelMarker.js";
+import { buildDockMarker } from "./DockMarker.js";
 import { rayFromClientPoint } from "./pickRay.js";
 import { loadStreamingOctree } from "../point-cloud-runtime/loadStreamingOctree.js";
 import { loadFlatPointCloud } from "../point-cloud-runtime/loadFlatPointCloud.js";
@@ -370,6 +371,19 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         return;
       }
 
+      if (mode === "create-dock") {
+        const pick = pickGroundAtClientPoint(event.clientX, event.clientY);
+        if (!pick) {
+          return;
+        }
+        if (!pick.confident) {
+          useToolStore.getState().setPickError("无法确定落点,请在点云密集处重试");
+          return;
+        }
+        useToolStore.getState().startDockDraft(crypto.randomUUID(), pick.position);
+        return;
+      }
+
       const ray = rayFromClientPoint(camera, renderer.domElement, event.clientX, event.clientY);
       const raycaster = new Raycaster();
       raycaster.set(ray.origin, ray.direction);
@@ -483,6 +497,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         group.add(buildWaypointMarker(feature, feature.id === selectedFeatureId));
       } else if (feature.featureType === "CHANNEL") {
         group.add(buildChannelMarker(feature, feature.id === selectedFeatureId));
+      } else if (feature.featureType === "DOCK") {
+        group.add(buildDockMarker(feature, feature.id === selectedFeatureId));
       }
     }
   }, [features, selectedFeatureId]);
