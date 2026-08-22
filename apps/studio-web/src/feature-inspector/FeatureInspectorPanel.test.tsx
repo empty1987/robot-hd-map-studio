@@ -31,6 +31,7 @@ describe("FeatureInspectorPanel", () => {
     expect(screen.queryByTestId("waypoint-form")).not.toBeInTheDocument();
     expect(screen.queryByTestId("channel-form")).not.toBeInTheDocument();
     expect(screen.queryByTestId("dock-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("facility-form")).not.toBeInTheDocument();
   });
 
   it("renders a create form for a pending WAYPOINT draft and enqueues a CREATE_FEATURE on submit", () => {
@@ -99,6 +100,35 @@ describe("FeatureInspectorPanel", () => {
     expect(
       (pending[0]?.operation.payload as { featureType?: string }).featureType,
     ).toBe("DOCK");
+    expect(useToolStore.getState().draft).toBeNull();
+  });
+
+  it("renders a create form for a pending FACILITY draft and enqueues a CREATE_FEATURE on submit", () => {
+    resetStores();
+    act(() => {
+      useToolStore.getState().setMode("create-facility");
+      useToolStore.getState().addFacilityDraftPoint({ x: 0, y: 0, z: 0 });
+      useToolStore.getState().addFacilityDraftPoint({ x: 2, y: 3, z: 0 });
+      // 模拟双击:第二次 click 已追加重复点,finishFacilityDraft 去掉最后一个双击重复点
+      useToolStore.getState().addFacilityDraftPoint({ x: 2, y: 3, z: 0 });
+      useToolStore.getState().finishFacilityDraft("fac-1");
+    });
+
+    render(<FeatureInspectorPanel />);
+    expect(screen.getByTestId("facility-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("waypoint-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("channel-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dock-form")).not.toBeInTheDocument();
+
+    (screen.getByLabelText("类型") as HTMLSelectElement).value = "STOP_LINE";
+    screen.getByLabelText("类型").dispatchEvent(new Event("change", { bubbles: true }));
+    screen.getByRole("button", { name: "确认创建" }).click();
+
+    const pending = useRevisionStore.getState().pendingOperations;
+    expect(pending).toHaveLength(1);
+    expect(
+      (pending[0]?.operation.payload as { featureType?: string }).featureType,
+    ).toBe("FACILITY");
     expect(useToolStore.getState().draft).toBeNull();
   });
 
@@ -177,6 +207,35 @@ describe("FeatureInspectorPanel", () => {
     expect(screen.getByTestId("dock-form")).toBeInTheDocument();
     expect(screen.getByLabelText("安全距离(米)")).toHaveValue(1.5);
     expect(screen.getByLabelText("定位锚点")).toBeChecked();
+  });
+
+  it("renders an edit form pre-filled from the selected FACILITY feature", () => {
+    resetStores();
+    const feature = {
+      id: "fac-1",
+      revisionId: "rev-1",
+      featureType: "FACILITY",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [0, 0, 0],
+          [2, 3, 0],
+        ],
+      },
+      properties: { facilityType: "SPEED_BUMP", riskLevel: "HIGH" },
+      createdAt: "x",
+      updatedAt: "x",
+    } as SemanticFeature;
+    act(() => {
+      useRevisionStore.setState({ features: [feature] });
+      useToolStore.getState().selectFeature("fac-1");
+    });
+
+    render(<FeatureInspectorPanel />);
+
+    expect(screen.getByTestId("facility-form")).toBeInTheDocument();
+    expect(screen.getByLabelText("类型")).toHaveValue("SPEED_BUMP");
+    expect(screen.getByLabelText("风险等级")).toHaveValue("HIGH");
   });
 
   it("resets the form to the newly selected feature's values when switching selection without deselecting", () => {

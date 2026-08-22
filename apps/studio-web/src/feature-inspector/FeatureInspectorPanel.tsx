@@ -21,6 +21,12 @@ import {
   type DockFormValues,
 } from "../editor-tools/dockOperations.js";
 import { DockForm } from "./DockForm.js";
+import {
+  buildCreateFacilityOperation,
+  buildUpdateFacilityOperation,
+  type FacilityFormValues,
+} from "../editor-tools/facilityOperations.js";
+import { FacilityForm } from "./FacilityForm.js";
 
 interface WaypointGeometry {
   coordinates: [number, number, number];
@@ -32,6 +38,10 @@ interface ChannelGeometry {
 
 interface DockGeometry {
   coordinates: [number, number, number];
+}
+
+interface FacilityGeometry {
+  coordinates: [number, number, number][];
 }
 
 /**
@@ -136,6 +146,27 @@ export function FeatureInspectorPanel() {
     );
   }
 
+  if (draft?.featureType === "FACILITY") {
+    return (
+      <div data-testid="feature-inspector-panel">
+        <FacilityForm
+          key={draft.featureId}
+          mode="create"
+          errorMessage={null}
+          onSubmit={(values: FacilityFormValues) => {
+            enqueueOperation(
+              buildCreateFacilityOperation(crypto.randomUUID(), draft.featureId, draft.points, values),
+            );
+            clearDraft();
+            setMode("select");
+            selectFeature(draft.featureId);
+          }}
+          onCancel={clearDraft}
+        />
+      </div>
+    );
+  }
+
   if (selectedFeature?.featureType === "WAYPOINT") {
     const geometry = selectedFeature.geometry as unknown as WaypointGeometry;
     const properties = selectedFeature.properties as unknown as Partial<WaypointFormValues>;
@@ -202,6 +233,32 @@ export function FeatureInspectorPanel() {
             const [x, y, z] = geometry.coordinates;
             enqueueOperation(
               buildUpdateDockOperation(crypto.randomUUID(), selectedFeature.id, { x, y, z }, values),
+            );
+          }}
+          onCancel={() => selectFeature(null)}
+          onDelete={() => {
+            enqueueOperation(buildDeleteFeatureOperation(crypto.randomUUID(), selectedFeature.id));
+            selectFeature(null);
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (selectedFeature?.featureType === "FACILITY") {
+    const geometry = selectedFeature.geometry as unknown as FacilityGeometry;
+    const properties = selectedFeature.properties as unknown as Partial<FacilityFormValues>;
+    return (
+      <div data-testid="feature-inspector-panel">
+        <FacilityForm
+          key={selectedFeature.id}
+          mode="edit"
+          initialValues={properties}
+          errorMessage={blockedErrorFor(selectedFeature.id)}
+          onSubmit={(values) => {
+            const points = geometry.coordinates.map(([x, y, z]) => ({ x, y, z }));
+            enqueueOperation(
+              buildUpdateFacilityOperation(crypto.randomUUID(), selectedFeature.id, points, values),
             );
           }}
           onCancel={() => selectFeature(null)}
