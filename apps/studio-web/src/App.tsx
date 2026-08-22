@@ -39,6 +39,7 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
   const waypointCount = features.filter((f) => f.featureType === "WAYPOINT").length;
   const channelCount = features.filter((f) => f.featureType === "CHANNEL").length;
   const dockCount = features.filter((f) => f.featureType === "DOCK").length;
+  const facilityCount = features.filter((f) => f.featureType === "FACILITY").length;
 
   useEffect(() => {
     // initialize() 内部已经把 ApiClientError 转换成 withLockUnavailable 状态更新并
@@ -83,7 +84,7 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
             {canEdit ? <ToolBar /> : null}
             <SceneCanvas manifest={manifest} />
             {canEdit ? <FeatureInspectorPanel /> : null}
-            <StatusBar waypointCount={waypointCount} channelCount={channelCount} dockCount={dockCount} />
+            <StatusBar waypointCount={waypointCount} channelCount={channelCount} dockCount={dockCount} facilityCount={facilityCount} />
           </>
         ) : (
           <div role="alert">manifest 数据为空</div>
