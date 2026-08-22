@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type ToolMode = "select" | "create-waypoint" | "create-channel";
+export type ToolMode = "select" | "create-waypoint" | "create-channel" | "create-dock";
 
 export interface GroundPosition {
   x: number;
@@ -20,7 +20,13 @@ export interface PendingChannelDraft {
   points: GroundPosition[];
 }
 
-export type PendingDraft = PendingWaypointDraft | PendingChannelDraft;
+export interface PendingDockDraft {
+  featureType: "DOCK";
+  featureId: string;
+  position: GroundPosition;
+}
+
+export type PendingDraft = PendingWaypointDraft | PendingChannelDraft | PendingDockDraft;
 
 /**
  * 双击结束绘制时,浏览器会先派发两次 click 再派发 dblclick——第二次 click 已经
@@ -48,6 +54,7 @@ interface ToolStoreState {
   setMode: (mode: ToolMode) => void;
   selectFeature: (featureId: string | null) => void;
   startWaypointDraft: (featureId: string, position: GroundPosition) => void;
+  startDockDraft: (featureId: string, position: GroundPosition) => void;
   addChannelDraftPoint: (position: GroundPosition) => void;
   /** 双击结束绘制:按 finalizeChannelDraftPoints 的规则去掉双击手势本身产生的
    * 多余落点,点数足够则产生 draft,不够则清空并提示错误。 */
@@ -74,6 +81,8 @@ export const useToolStore = create<ToolStoreState>((set, get) => ({
   selectFeature: (selectedFeatureId) => set({ selectedFeatureId }),
   startWaypointDraft: (featureId, position) =>
     set({ draft: { featureType: "WAYPOINT", featureId, position }, pickError: null }),
+  startDockDraft: (featureId, position) =>
+    set({ draft: { featureType: "DOCK", featureId, position }, pickError: null }),
   addChannelDraftPoint: (position) =>
     set((state) => ({
       channelDraftPoints: state.channelDraftPoints

@@ -86,6 +86,19 @@ describe("useToolStore", () => {
     expect(useToolStore.getState().pickError).toBeNull();
   });
 
+  it("startDockDraft stores a DOCK draft and clears any pick error", () => {
+    act(() => {
+      useToolStore.getState().setPickError("上一次失败");
+      useToolStore.getState().startDockDraft("d1", { x: 3, y: 4, z: 0 });
+    });
+    expect(useToolStore.getState().draft).toEqual({
+      featureType: "DOCK",
+      featureId: "d1",
+      position: { x: 3, y: 4, z: 0 },
+    });
+    expect(useToolStore.getState().pickError).toBeNull();
+  });
+
   it("clearDraft removes the draft", () => {
     act(() => {
       useToolStore.getState().startWaypointDraft("f1", { x: 1, y: 2, z: 0 });
