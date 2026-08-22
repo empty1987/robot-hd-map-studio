@@ -46,8 +46,9 @@ test.describe("facility editing", () => {
 
     await page.getByRole("button", { name: "创建设施线" }).click();
     const canvas = page.getByTestId("scene-canvas");
-    // 单次点击后立刻双击:第二次 click 会被 finalizeFacilityDraftPoints 当作双击
-    // 手势的重复点丢弃,剩 0 个点,不足以构成合法折线。
+    // dblclick 先派发两次 click 再派发 dblclick:第一次 click 追加点 A,第二次 click
+    // 在同一坐标被 finalizeFacilityDraftPoints 当作双击重复点丢弃,dblclick 再触发
+    // finish 去重后仅剩 1 个点,不足以构成合法折线(需 >=2)。
     await canvas.dblclick({ position: { x: 560, y: 308 } });
 
     await expect(page.getByRole("alert")).toContainText("设施至少需要 2 个落点");

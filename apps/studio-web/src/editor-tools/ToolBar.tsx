@@ -1,6 +1,6 @@
 import { useToolStore } from "./toolStore.js";
 
-/** 编辑工具栏:选择 / 创建任务点 / 创建通道 / 创建停靠点/ 创建设施线(子阶段 B 后续切片在这里追加其它工具)。 */
+/** 编辑工具栏:选择 / 创建任务点 / 创建通道 / 创建停靠点 / 创建设施线(子阶段 B 后续切片在这里追加其它工具)。 */
 export function ToolBar() {
   const mode = useToolStore((state) => state.mode);
   const setMode = useToolStore((state) => state.setMode);
