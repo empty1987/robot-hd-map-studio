@@ -19,6 +19,7 @@ import { buildTrajectoryLine, trajectoryPositions } from "./TrajectoryLine.js";
 import { buildWaypointMarker } from "./WaypointMarker.js";
 import { buildChannelDraftPreview, buildChannelMarker } from "./ChannelMarker.js";
 import { buildFacilityDraftPreview, buildFacilityMarker } from "./FacilityMarker.js";
+import { buildZoneDraftPreview, buildZoneMarker } from "./ZoneMarker.js";
 import { buildDockMarker } from "./DockMarker.js";
 import { rayFromClientPoint } from "./pickRay.js";
 import { loadStreamingOctree } from "../point-cloud-runtime/loadStreamingOctree.js";
@@ -94,6 +95,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   const markerGroupRef = useRef<Group | null>(null);
   const channelDraftGroupRef = useRef<Group | null>(null);
   const facilityDraftGroupRef = useRef<Group | null>(null);
+  const zoneDraftGroupRef = useRef<Group | null>(null);
   const pointCloudRef = useRef<PointCloudOctree | null>(null);
   /** manifest.rawPointsUri 存在时的整体加载路径,见 loadFlatPointCloud.ts。 */
   const flatPointCloudRef = useRef<Points | null>(null);
@@ -123,6 +125,11 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     const facilityDraftGroup = new Group();
     scene.add(facilityDraftGroup);
     facilityDraftGroupRef.current = facilityDraftGroup;
+
+    // ZONE 绘制中预览用独立 group,与 channel/facility 预览同理,不混进 markerGroup
+    const zoneDraftGroup = new Group();
+    scene.add(zoneDraftGroup);
+    zoneDraftGroupRef.current = zoneDraftGroup;
 
     const camera = new PerspectiveCamera(60, el.clientWidth / el.clientHeight, 0.1, 100_000);
 
@@ -257,6 +264,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
           useToolStore.getState().cancelChannelDraft();
         } else if (mode === "create-facility") {
           useToolStore.getState().cancelFacilityDraft();
+        } else if (mode === "create-zone") {
+          useToolStore.getState().cancelZoneDraft();
         }
       }
     }
@@ -337,9 +346,9 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     }
 
     /**
-     * create-waypoint/create-channel/create-dock/create-facility 四个绘制模式共用的贴地拾取逻辑:按当前加载的
+     * create-waypoint/create-channel/create-dock/create-facility/create-zone 五个绘制模式共用的贴地拾取逻辑:按当前加载的
      * 是流式八叉树还是整体加载,分派到 pickGround/pickGroundFlat;都没加载完成时
-     * 返回 null(调用方视为"暂不处理,不产生任何提示")。抽成共享函数避免四个
+     * 返回 null(调用方视为"暂不处理,不产生任何提示")。抽成共享函数避免五个
      * 模式分支各自重复一遍这段 if/else。
      */
     function pickGroundAtClientPoint(clientX: number, clientY: number): GroundPickResult | null {
@@ -412,6 +421,21 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         return;
       }
 
+      // ZONE 与 FACILITY/CHANNEL 同属多点折线/多边形族,交互完全同构(走同一套贴地拾取 +
+      // confident 判定),但 draft action 各自独立(CHANNEL 稳定性隔离原则)
+      if (mode === "create-zone") {
+        const pick = pickGroundAtClientPoint(event.clientX, event.clientY);
+        if (!pick) {
+          return;
+        }
+        if (!pick.confident) {
+          useToolStore.getState().setPickError("无法确定落点,请在点云密集处重试");
+          return;
+        }
+        useToolStore.getState().addZoneDraftPoint(pick.position);
+        return;
+      }
+
       const ray = rayFromClientPoint(camera, renderer.domElement, event.clientX, event.clientY);
       const raycaster = new Raycaster();
       raycaster.set(ray.origin, ray.direction);
@@ -428,6 +452,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         useToolStore.getState().finishChannelDraft(crypto.randomUUID());
       } else if (mode === "create-facility") {
         useToolStore.getState().finishFacilityDraft(crypto.randomUUID());
+      } else if (mode === "create-zone") {
+        useToolStore.getState().finishZoneDraft(crypto.randomUUID());
       }
     }
     renderer.domElement.addEventListener("dblclick", handleDblClick);
@@ -517,6 +543,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   const selectedFeatureId = useToolStore((state) => state.selectedFeatureId);
   const channelDraftPoints = useToolStore((state) => state.channelDraftPoints);
   const facilityDraftPoints = useToolStore((state) => state.facilityDraftPoints);
+  const zoneDraftPoints = useToolStore((state) => state.zoneDraftPoints);
 
   useEffect(() => {
     const group = markerGroupRef.current;
@@ -533,6 +560,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         group.add(buildDockMarker(feature, feature.id === selectedFeatureId));
       } else if (feature.featureType === "FACILITY") {
         group.add(buildFacilityMarker(feature, feature.id === selectedFeatureId));
+      } else if (feature.featureType === "ZONE") {
+        group.add(buildZoneMarker(feature, feature.id === selectedFeatureId));
       }
     }
   }, [features, selectedFeatureId]);
@@ -564,6 +593,19 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       group.add(buildFacilityDraftPreview(facilityDraftPoints));
     }
   }, [facilityDraftPoints]);
+
+  // 绘制中的 ZONE 预览,镜像 channel/facility 预览:独立 group(zoneDraftGroupRef),
+  // 不混进 markerGroup,理由同 channel 预览注释。
+  useEffect(() => {
+    const group = zoneDraftGroupRef.current;
+    if (!group) {
+      return;
+    }
+    group.clear();
+    if (zoneDraftPoints && zoneDraftPoints.length > 0) {
+      group.add(buildZoneDraftPreview(zoneDraftPoints));
+    }
+  }, [zoneDraftPoints]);
 
   return (
     <div ref={containerRef} data-testid="scene-canvas" style={{ width: "100%", height: "100%" }}>
