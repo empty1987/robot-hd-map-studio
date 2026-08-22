@@ -15,7 +15,8 @@
 | M1-1 | 编辑协议地基(RevisionModule):草稿、编辑锁、幂等操作批次、版本冲突检测 | ✅ 完成(锁获取/续期/释放、操作批次幂等提交、ETag/版本冲突检测、草稿读取端点) |
 | M1-2 | 语义对象后端(FeatureModule) | ✅ 完成(批次提交/结构性校验/软删除级联/幂等冲突判定/查询端点,单元测试 25 + 集成测试 13) |
 | M1-3 子阶段 A | 编辑地基 + WAYPOINT 端到端打通(前端) | ✅ 完成(9 个任务 SDD + 1 轮整分支修复,136 Vitest + 6 相关 e2e 通过) |
-| M1-3 子阶段 B/C、M1-4 | CHANNEL/ZONE/DOCK/FACILITY 工具、关系连接、锁冲突/断网健壮性收尾 | 🔒 锁定(子阶段 A 完成后启动) |
+| M1-3 子阶段 B(第一片:CHANNEL) | 巡逻通道编辑工具(连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,177 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Important 已修复,其余延期到下一切片前处理) |
+| M1-3 子阶段 B(剩余:ZONE/DOCK/FACILITY/关系连接)、子阶段 C、M1-4 | ZONE/DOCK/FACILITY 工具、关系连接、锁冲突/断网健壮性收尾 | 🔒 锁定(子阶段 B 第一片完成后启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -423,6 +424,41 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `revision-store/useRevisionStore.ts` 的 `useEffectiveFeatures()` hook 是"服务端已确认对象 + 本地未提交操作"合并渲染列表的唯一正确订阅方式——子阶段 B 新增消费方时复用它,不要重新发明 `useRevisionStore(selectEffectiveFeatures)` 直接订阅(会触发无限重渲染,本子阶段已踩过两次)。
 - `services/studio-api/.../security/CorsConfig.java` 的 `allowedMethods`/`allowedHeaders` 现为 `[GET,POST,DELETE]`/`[Authorization,Content-Type,X-Lock-Token]`;子阶段 B 如果引入 PATCH 或新的自定义请求头,需要同步在这里扩展,并补 `CorsConfigTest` 回归用例。
 - **【必读】开始设计 `CHANNEL`/`ZONE` 等对象的数据模型或 M2 Builder 前,必须先读 [docs/adr/0001-lanelet2-mapping-vertical-slice.md](adr/0001-lanelet2-mapping-vertical-slice.md)。** 用真实 LIO-SAM 点云 + 官方 lanelet2 库实测证实:相邻 lanelet 的连通性判定严格按"共享 node id",不认坐标数值是否相同;当前 `SemanticFeature.geometry` 是 GeoJSON,每个对象独立存坐标数组,跨对象没有共享点概念。这意味着 M2 Builder **必须**在生成 `.osm` 前对所有语义对象的端点做拓扑缝合(容差范围内的端点合并为同一个 node),否则视觉上相连的通道在 Autoware 眼里是断开的——这一步不是可选优化,需要专门的单元测试覆盖。该 ADR 还记录了坐标基准(Local)、充电桩作为定位锚点、地图包应为"pcd + lanelet2 map + trajectory + pcd metadata"四件套且 trajectory 需要独立哈希等已确认结论,以及禁行区/任务点建模方式等仍待产品决策的开放项。
+
+## M1-3 子阶段 B(第一片):CHANNEL 编辑工具
+
+**范围**:巡逻通道(`CHANNEL`)编辑工具——连续贴地落点(复用子阶段 A 的 `pickGround`/`pickGroundFlat`)、双击结束绘制、属性表单(方向/宽度/限速/启用)、折线 marker 渲染与选中、编辑、删除。后端 `FeatureStructuralValidator`(M1-2 起已按 `featureType` 通用实现)、契约、`revision-store` **零改动**——这是本切片验证的核心命题:折线类对象走同一套子阶段 A 打通的编辑协议地基,与 WAYPOINT 单点类对象完全一致地成立,已被真实全栈 e2e 证实。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-21-m1-3b-channel-design.md](superpowers/specs/2026-08-21-m1-3b-channel-design.md) / [docs/superpowers/plans/2026-08-21-m1-3b-channel.md](superpowers/plans/2026-08-21-m1-3b-channel.md)。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 31 test files,**177 tests,0 failures**
+- `pnpm --filter studio-web run build` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright,非无头模拟)→ 新增 3 个 CHANNEL 用例(创建持久化+刷新后仍在、点数不足阻塞、MAP_REVIEWER 只读)全部通过,连跑两次稳定
+
+### 整分支评审发现、已修复
+
+- **Important:`SceneCanvas.tsx` 的 `raycaster.params.Line = { threshold: 0.3 }` 事实性错误**——three.js 0.160.1 的默认值是 `{ threshold: 1 }`,不是"过于严格"需要调小;这行代码实际上把点击容差从默认的 1 收紧到 0.3,让 CHANNEL 折线比不写这行还难点中,与注释声称的意图完全相反。已删除该覆盖,恢复默认值 1(该路径此前无任何测试覆盖,后续如需要专门测试点击选中已有折线的场景,是待补项而非本次修复范围)。
+
+### Deferred 项(整分支评审裁定,推迟到 ZONE 切片开始前处理)
+
+1. **绘制中/已确认 marker 的 Three.js 对象只 `group.clear()`,不 `dispose()` 底层 `BufferGeometry`/`Material`,存在 GPU 资源泄漏**——WAYPOINT 时代就存在(每次改选中重建全部 marker),本切片把频率抬高了一个量级(`channelDraftPoints` 每落一个点就重建一条 `Line`+`Material`)。修复思路:提取一个 `disposeGroupChildren(group)` 小工具,在两处 marker/预览 `useEffect` 的 `group.clear()` 前调用,以及组件卸载 `cleanup` 里对两个 group 也调用一次(当前 cleanup 只 dispose 了整体加载点云,两个 marker/预览 group 的子对象一个都没释放)。
+2. **CHANNEL 的编辑(`UPDATE_FEATURE`)链路无提交断言测试**——`FeatureInspectorPanel.tsx` 里 `geometry.coordinates.map(([x,y,z]) => ({x,y,z}))` 这行 LineString → `GroundPosition[]` 反解代码没有任何测试保护,写错(比如坐标分量顺序/维度错位)会静默改写整条折线几何且后端结构校验照样通过。建议补一个组件测试:选中 CHANNEL → 改属性 → 提交 → 断言 `pendingOperations[0].operation.payload.geometry.coordinates` 与原始坐标逐项相等,镜像已有的 CREATE 用例写法。
+3. **`buildChannelMarker`/`buildWaypointMarker` 对 `geometry`/`properties` 的解构无运行时形状校验**——这是子阶段 A 的 Deferred 项 #4 到期未处理:本切片是"子阶段 B",风险已从假设变具体——`buildChannelMarker` 直接 `geometry.coordinates.forEach(([x,y,z]) => ...)`,若某个 CHANNEL 实际是别的几何类型会抛 `is not iterable`,拖垮整个 marker 同步 effect、导致画布上所有对象一起消失;`revisionReducers.ts` 里 `featureType: payload.featureType ?? existing?.featureType ?? "WAYPOINT"` 这条兜底一旦对 CHANNEL 生效,会让 `buildWaypointMarker` 拿 LineString 坐标数组去 `position.set()`,产出 NaN。建议在 marker 分派层(而不是每个 `buildXxxMarker` 各写各的)统一加一次形状判定,或在循环里 try/catch 单个 feature,不让一条脏数据拖垮整个场景。子阶段 A 的 Deferred #5(`UPDATE_FEATURE` 全量覆盖 properties)已复核:CHANNEL 属性集恰好等于表单字段集,当前不会丢数据,继续推迟。
+4. **OrbitControls 左键拖拽旋转相机会被浏览器当作一次 `click`,在 `create-channel` 模式下往折线里插入误触顶点**——子阶段 A(WAYPOINT 单点模式)就存在同一绑定,本切片没有让问题变"新",但代价从"多创建一个任务点"变成"折线里混进一个杂点",且本切片明确不做锚点级编辑,用户没有删除单个顶点的手段,唯一补救是 Escape 全部重画。默认视角改为俯视后左键拖拽是主要导航手势,误触频率预计不低。修复需要给整个 `SceneCanvas` 的点击处理加移动阈值判定(跨 WAYPOINT/CHANNEL 的通用交互健壮性改造),优先级从"后续交互打磨"提升为"ZONE 切片开始前处理"——ZONE 需要的落点更多,重画代价更高。
+5. **`finalizeChannelDraftPoints` 无条件丢弃累计点数组的最后一个点**——正常情况下这个点是双击手势第二次 `click` 产生的重复点,丢弃是对的;但如果双击的第二次点击本身拾取失败(`confident:false`),`addChannelDraftPoint` 根本没被调用,此时被丢弃的是用户的真实倒数第二个顶点(3 点及以上时表现为"最后一段莫名其妙没了",无任何提示)。更稳的规则是"仅当末点与倒数第二点坐标一致才丢弃"(同屏幕坐标的两次拾取会产生同一个 3D position,判等可靠)。建议在 ZONE(同样需要多点绘制收尾)之前改掉,不要让 ZONE 再继承一遍这个坑。
+6. **`cancelChannelDraft` 不清空 `pickError`**——Escape 取消绘制中的通道后,工具栏可能残留上一次拾取失败的提示文案,一行 `set({ channelDraftPoints: null, pickError: null })` 即可修复。
+7. **`ChannelFormValues.direction` 是宽松 `string` 类型而非 `"FORWARD" | "BIDIRECTIONAL"` 字面量联合**——取值落在 `CHANNEL_DIRECTIONS` 之外时下拉会静默显示"请选择"但内部值不变,提交后原样写回;当前只有两个枚举值不会触发,后续切片扩枚举时建议改成字面量联合类型与 `CHANNEL_DIRECTIONS` 互相约束。
+8. **`WaypointForm.tsx`/`ChannelForm.tsx` 结构约 90% 重复**(二次确认删除区块、双 `role="alert"`、提交/取消按钮、`{...DEFAULT_VALUES, ...initialValues}` 展开)——两份还不违反 DRY(YAGNI 成立),但 ZONE/DOCK/FACILITY 之后会变成五份高度相似的表单组件;建议在写第三份 `XxxForm.tsx` 之前抽一个共享的 `FeatureFormShell`。
+9. **`revisionReducers.ts` 里 `WaypointCreateOrUpdatePayload` 这个类型名与"子阶段 A 只有 WAYPOINT 一种类型"的注释已与现实脱节**(现在也承载 CHANNEL payload)——重命名/更新注释,不涉及行为改动。
+
+### 交接契约(下一切片固定接口,延续子阶段 A 已确立的部分)
+
+- `FeatureInspectorPanel.tsx` 按 `draft.featureType`/`selectedFeature.featureType` 分派表单组件的模式是 ZONE/DOCK/FACILITY 的固定接口:新表单组件接同一套 `mode`/`initialValues`/`errorMessage`/`onSubmit`/`onCancel`/`onDelete` props 形状,在分派逻辑里加一个 `case`,不需要改动整体结构。
+- `toolStore` 的"绘制中状态(如 `channelDraftPoints`)与待确认 `draft` 分离"这个模式是 ZONE(同样需要连续落点)的直接可复用先例——ZONE 的收尾手势是"点击起点附近闭合"而不是双击,但"绘制中 vs 待确认"这个状态划分不变。
+- `finalizeChannelDraftPoints` 处理"双击手势产生的多余落点"这个坑,是任何后续需要多点绘制 + 双击结束交互的对象(FACILITY 设施线)会重新遇到的问题——但按上面 Deferred 项 #5,建议先把判定规则改成"坐标判等"再复用,不要原样复制当前的"无条件丢末点"实现。
 
 ## 启动方式
 

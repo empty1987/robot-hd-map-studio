@@ -372,10 +372,6 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
 
       const ray = rayFromClientPoint(camera, renderer.domElement, event.clientX, event.clientY);
       const raycaster = new Raycaster();
-      // 默认 Line 拾取阈值对细线选中过严格;0.3 与本文件 limitZoomToPointCloudSurface
-      // 里 zoomRaycaster.params.Points 用的阈值同一量级,是已经验证过适合这份数据
-      // 尺度的取值。
-      raycaster.params.Line = { threshold: 0.3 };
       raycaster.set(ray.origin, ray.direction);
       const hits = raycaster.intersectObjects(markerGroup.children, true);
       const hitFeatureId = hits.length > 0 ? findFeatureId(hits[0]!.object) : null;
