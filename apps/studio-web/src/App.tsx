@@ -37,6 +37,7 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
   // SceneCanvas 保持一致的代码风格。
   const features = useEffectiveFeatures();
   const waypointCount = features.filter((f) => f.featureType === "WAYPOINT").length;
+  const channelCount = features.filter((f) => f.featureType === "CHANNEL").length;
 
   useEffect(() => {
     // initialize() 内部已经把 ApiClientError 转换成 withLockUnavailable 状态更新并
@@ -81,7 +82,7 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
             {canEdit ? <ToolBar /> : null}
             <SceneCanvas manifest={manifest} />
             {canEdit ? <FeatureInspectorPanel /> : null}
-            <StatusBar waypointCount={waypointCount} />
+            <StatusBar waypointCount={waypointCount} channelCount={channelCount} />
           </>
         ) : (
           <div role="alert">manifest 数据为空</div>

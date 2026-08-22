@@ -16,7 +16,7 @@ describe("StatusBar", () => {
       progress: 0.5,
     });
 
-    render(<StatusBar waypointCount={0} />);
+    render(<StatusBar waypointCount={0} channelCount={0} />);
 
     const statusBar = screen.getByTestId("status-bar");
     expect(statusBar).toHaveTextContent("可见点数:123,456");
@@ -24,8 +24,9 @@ describe("StatusBar", () => {
     expect(statusBar).toHaveTextContent("进度:50%");
   });
 
-  it("shows the waypoint count", () => {
-    render(<StatusBar waypointCount={3} />);
+  it("shows the waypoint and channel counts", () => {
+    render(<StatusBar waypointCount={3} channelCount={2} />);
     expect(screen.getByTestId("status-bar")).toHaveTextContent("任务点:3");
+    expect(screen.getByTestId("status-bar")).toHaveTextContent("通道:2");
   });
 });
