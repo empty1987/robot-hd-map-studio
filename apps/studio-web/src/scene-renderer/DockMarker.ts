@@ -24,6 +24,11 @@ export function buildDockMarker(feature: SemanticFeature, selected: boolean): Gr
     new CylinderGeometry(MARKER_RADIUS, MARKER_RADIUS, MARKER_HEIGHT, 12),
     new MeshBasicMaterial({ color: selected ? SELECTED_COLOR : MARKER_COLOR }),
   );
+  // CylinderGeometry 默认沿本地 +Y 轴,但点云坐标系 Z 轴朝上(EPSG:4547 投影坐标,
+  // Z 是高程)——不转的话圆柱在世界系下是水平躺着的,不是"竖直的停靠点标记"。
+  // 与 WaypointMarker.ts 让圆锥竖直用的是同一行(那边额外叠加了朝向旋转,这里
+  // 不需要朝向,只需要这一行把默认水平轴转成竖直)。
+  mesh.rotation.x = Math.PI / 2;
 
   const group = new Group();
   group.add(mesh);

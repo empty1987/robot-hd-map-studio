@@ -43,4 +43,10 @@ describe("buildDockMarker", () => {
     const selectedMaterial = selectedMesh.material as MeshBasicMaterial;
     expect(selectedMaterial.color.getHex()).not.toBe(unselectedMaterial.color.getHex());
   });
+
+  it("orients the cylinder upright along the world Z axis (not lying on its side)", () => {
+    const group = buildDockMarker(dock(), false);
+    const mesh = group.children[0] as Mesh;
+    expect(mesh.rotation.x).toBeCloseTo(Math.PI / 2);
+  });
 });

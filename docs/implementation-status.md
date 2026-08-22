@@ -16,7 +16,8 @@
 | M1-2 | 语义对象后端(FeatureModule) | ✅ 完成(批次提交/结构性校验/软删除级联/幂等冲突判定/查询端点,单元测试 25 + 集成测试 13) |
 | M1-3 子阶段 A | 编辑地基 + WAYPOINT 端到端打通(前端) | ✅ 完成(9 个任务 SDD + 1 轮整分支修复,136 Vitest + 6 相关 e2e 通过) |
 | M1-3 子阶段 B(第一片:CHANNEL) | 巡逻通道编辑工具(连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,177 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Important 已修复,其余延期到下一切片前处理) |
-| M1-3 子阶段 B(剩余:ZONE/DOCK/FACILITY/关系连接)、子阶段 C、M1-4 | ZONE/DOCK/FACILITY 工具、关系连接、锁冲突/断网健壮性收尾 | 🔒 锁定(子阶段 B 第一片完成后启动) |
+| M1-3 子阶段 B(第二片:DOCK) | 停靠点编辑工具(单击贴地落点、属性表单含定位锚点标记、选中/编辑/删除)、FeatureFormShell 表单外壳提取 | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,199 Vitest + 3 个真实全栈 e2e 通过;整分支评审 2 项 Important 已修复,其余延期到 FACILITY 切片前处理) |
+| M1-3 子阶段 B(剩余:ZONE/FACILITY/关系连接)、子阶段 C、M1-4 | ZONE(阻塞待产品决策,见 ADR-0001 第 6 节)/FACILITY 工具、关系连接、锁冲突/断网健壮性收尾 | 🔒 锁定(子阶段 B 第二片完成后启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -459,6 +460,41 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `FeatureInspectorPanel.tsx` 按 `draft.featureType`/`selectedFeature.featureType` 分派表单组件的模式是 ZONE/DOCK/FACILITY 的固定接口:新表单组件接同一套 `mode`/`initialValues`/`errorMessage`/`onSubmit`/`onCancel`/`onDelete` props 形状,在分派逻辑里加一个 `case`,不需要改动整体结构。
 - `toolStore` 的"绘制中状态(如 `channelDraftPoints`)与待确认 `draft` 分离"这个模式是 ZONE(同样需要连续落点)的直接可复用先例——ZONE 的收尾手势是"点击起点附近闭合"而不是双击,但"绘制中 vs 待确认"这个状态划分不变。
 - `finalizeChannelDraftPoints` 处理"双击手势产生的多余落点"这个坑,是任何后续需要多点绘制 + 双击结束交互的对象(FACILITY 设施线)会重新遇到的问题——但按上面 Deferred 项 #5,建议先把判定规则改成"坐标判等"再复用,不要原样复制当前的"无条件丢末点"实现。
+
+## M1-3 子阶段 B(第二片):DOCK 编辑工具
+
+**范围**:停靠点(`DOCK`:充电点/停靠点)编辑工具——单击贴地拾取(与 WAYPOINT 完全同构的交互,复用 `pickGroundAtClientPoint`)、属性表单(类型/航向角/安全距离/定位锚点)、圆柱 marker 渲染与选中、编辑、删除。同时执行了 CHANNEL 切片整分支评审提出的 `FeatureFormShell` 提取建议——`WaypointForm.tsx`/`ChannelForm.tsx` 改为消费共享外壳,两个既有表单测试文件零改动通过是这次重构的验收标准,`DockForm.tsx`(第三个同构表单)直接建在这个外壳上。后端 `FeatureStructuralValidator`、契约、`revision-store` **零改动**;`isLocalizationAnchor`(ADR-0001 第 4 节:充电桩作为定位链路起点)作为 `properties` 里的额外可选字段,不需要后端感知,前端也不做任何跨对象/业务规则判定(是否已存在另一个锚点、`dockType` 是否为 `CHARGING`),这类判定是 M2 `BIZ-3xx` 门禁职责。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-22-m1-3b-dock-design.md](superpowers/specs/2026-08-22-m1-3b-dock-design.md) / [docs/superpowers/plans/2026-08-22-m1-3b-dock.md](superpowers/plans/2026-08-22-m1-3b-dock.md)。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 35 test files,**200 tests,0 failures**(含本次整分支评审修复新增的 1 个 DockMarker 旋转回归测试)
+- `pnpm --filter studio-web run build` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright,非无头模拟)→ 新增 3 个 DOCK 用例(创建持久化+刷新后仍在、拾取失败阻塞、MAP_REVIEWER 只读)全部通过
+
+### 整分支评审发现、已修复
+
+- **Important:`DockMarker.ts` 的圆柱几何体没有旋转,实际渲染效果是"躺倒"而不是竖直**——场景坐标系是 Z 轴朝上(EPSG:4547 投影坐标,Z 是高程),`CylinderGeometry` 默认沿本地 +Y 轴,不加旋转的话世界系下轴向是水平的 [0,1,0],不是文档注释描述的"竖直圆柱"。整分支评审用仓库实际安装的 three.js 版本实测复现。修复:加 `mesh.rotation.x = Math.PI / 2`(与 `WaypointMarker.ts` 让圆锥竖直用的是同一行,那边额外做了朝向旋转,DOCK 不需要朝向,只需要这一行把默认水平轴转成竖直),补了一条回归测试断言。
+- **Important:`docs/implementation-status.md` 未更新**——CHANNEL 切片的整分支评审已经点过这个缺口一次,这次又重复出现,说明"完成后更新状态文档"应该固化成计划里的一个显式任务,不能靠事后记得。本次已补齐;FACILITY 切片的实施计划需要包含一个专门的文档收尾任务(见下方交接契约)。
+
+### Deferred 项(整分支评审裁定,推迟到 FACILITY 切片开始前处理)
+
+延续 CHANNEL 切片记录的第 1/3/4/5/6/7/9 项(GPU 资源释放、geometry 运行时形状防御、拖拽误触插入顶点、`finalizeChannelDraftPoints` 判等规则、`cancelChannelDraft` 不清 `pickError`、`ChannelFormValues.direction` 字面量联合、`revisionReducers.ts` 类型名过时)仍未处理,DOCK 切片没有让它们变得更紧迫,继续推迟到 FACILITY 切片前;第 3 项现在还要再加一条:`DockMarker.ts` 同样对 `geometry.coordinates` 做无防御解构。CHANNEL 切片记录的第 8 项(抽 `FeatureFormShell`)本切片已执行,从待办列表移除。新增:
+
+1. **`SceneCanvas.tsx` 的 `handleClick` 现在有三段逐字重复的贴地拾取+失败处理代码**(`create-waypoint`/`create-channel`/`create-dock` 各一段,只有终止动作不同)——CHANNEL 切片抽 `FeatureFormShell` 的理由("三份重复是事实,不是推测")现在同样适用于这里,FACILITY 会让它变成四份。建议抽一个 `pickConfidentGroundOrReport(event): GroundPosition | null`,封装"`!pick` → return / `!pick.confident` → `setPickError` + return"这段梯形判断。
+2. **DOCK 的编辑(`UPDATE_FEATURE`)链路无提交断言测试**——与 CHANNEL 的 Deferred #2 同类,但风险更低(DOCK 是 `const [x,y,z] = geometry.coordinates` 直接解构,不像 CHANNEL 要 `.map()` 一个数组)。
+3. **e2e 用例只在创建阶段勾选并断言了 `isLocalizationAnchor`,刷新持久化后只重新断言了计数,没有重新选中对象验证这个字段真的存活**——这是本切片 ADR-0001 第 4 节要解决的核心诉求,目前端到端证据链在这一点上不完整。风险评估为低(已核实后端把 `properties` 原样序列化落库),但建议在能可靠地"用 3D 点击重新选中已创建对象"之前先记录这个缺口,不要遗忘。
+4. **Playwright `getByLabel("类型")` 未加 `{ exact: true }`**——目前页面同时只会挂载一个表单,不会真的撞上 WaypointForm 的"任务类型",但这是脆弱的隐含前提,不是显式保证。
+5. **`ChannelForm.tsx` 在 `FeatureFormShell` 重构中丢了 `errorMessage` 的 prop 文档注释,`WaypointForm.tsx` 保留了、`DockForm.tsx` 从来没有过**——三份表单文件对这个 prop 的注释状态不一致,该注释现在其实该挪到 `FeatureFormShell.tsx` 自己身上统一维护一份。
+6. **(发现于本次评审,不属于本切片引入,记录供后续参考)`WaypointMarker.ts` 的航向圆锥旋转公式与其自身注释矛盾**——注释写"使锥尖在 XY 平面上指示航向",但整分支评审用仓库实际 three.js 版本实测:`headingDeg=0` 时锥尖指向世界 +Z(垂直向上),`headingDeg=180` 时指向世界 -Z(扎进地下),不是水平面内的航向指示。根因与本次 DOCK 圆柱这个 bug 同一个旋转量级问题的另一个方向:Z-up 世界里默认 +Y 轴本来就已经是水平的,`rotation.x = Math.PI/2` 反而把它转出了地图平面。DOCK 选择不画朝向指示(YAGNI)侥幸绕开了这个坑,但这个既有 bug 会一直存在,直到有人专门去修。
+
+### 交接契约(下一切片固定接口,延续子阶段 A/B 第一片已确立的部分)
+
+- `FeatureFormShell.tsx`(`{testId,mode,validationError,errorMessage,onSubmit,onCancel,onDelete,children}`)是 ZONE/FACILITY 的固定接口——新表单组件直接建在这个外壳上,不要再各自实现一遍提交/取消/删除二次确认/双 alert。
+- `startDockDraft`/`startWaypointDraft` 这类单点类对象的 store action 保持独立而非合并成通用 `startPointDraft(featureType,...)`——`PendingDraft` 判别联合的清晰性优先于省一个函数,这个取舍在两个同构 action 时就已经做过一次决定,FACILITY(折线类)不受影响,但如果后续还有第三个单点类对象,应该重新评估这个取舍是否仍然成立。
+- **FACILITY 切片的实施计划必须包含一个显式的"更新 `docs/implementation-status.md`"任务**——这是 CHANNEL、DOCK 两个切片各自的整分支评审都点出的同一个缺口,不能再指望"评审时顺手记得改"。
 
 ## 启动方式
 
