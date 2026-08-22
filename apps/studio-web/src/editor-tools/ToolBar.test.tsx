@@ -10,6 +10,7 @@ function resetStore() {
       selectedFeatureId: null,
       draft: null,
       channelDraftPoints: null,
+      facilityDraftPoints: null,
       pickError: null,
     });
   });
@@ -36,6 +37,10 @@ describe("ToolBar", () => {
       "aria-pressed",
       "false",
     );
+    expect(screen.getByRole("button", { name: "创建设施线" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
   it("clicking 创建任务点 switches the tool store mode", async () => {
@@ -54,6 +59,12 @@ describe("ToolBar", () => {
     render(<ToolBar />);
     screen.getByRole("button", { name: "创建停靠点" }).click();
     expect(useToolStore.getState().mode).toBe("create-dock");
+  });
+
+  it("clicking 创建设施线 switches the tool store mode", () => {
+    render(<ToolBar />);
+    screen.getByRole("button", { name: "创建设施线" }).click();
+    expect(useToolStore.getState().mode).toBe("create-facility");
   });
 
   it("shows the pick error as an alert when set", () => {
