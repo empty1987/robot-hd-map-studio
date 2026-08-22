@@ -18,6 +18,7 @@ import { computeFrontView, computeTopView, computeTrajectoryFocusView } from "./
 import { buildTrajectoryLine, trajectoryPositions } from "./TrajectoryLine.js";
 import { buildWaypointMarker } from "./WaypointMarker.js";
 import { buildChannelDraftPreview, buildChannelMarker } from "./ChannelMarker.js";
+import { buildFacilityDraftPreview, buildFacilityMarker } from "./FacilityMarker.js";
 import { buildDockMarker } from "./DockMarker.js";
 import { rayFromClientPoint } from "./pickRay.js";
 import { loadStreamingOctree } from "../point-cloud-runtime/loadStreamingOctree.js";
@@ -92,6 +93,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const markerGroupRef = useRef<Group | null>(null);
   const channelDraftGroupRef = useRef<Group | null>(null);
+  const facilityDraftGroupRef = useRef<Group | null>(null);
   const pointCloudRef = useRef<PointCloudOctree | null>(null);
   /** manifest.rawPointsUri 存在时的整体加载路径,见 loadFlatPointCloud.ts。 */
   const flatPointCloudRef = useRef<Points | null>(null);
@@ -116,6 +118,11 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     const channelDraftGroup = new Group();
     scene.add(channelDraftGroup);
     channelDraftGroupRef.current = channelDraftGroup;
+
+    // FACILITY 绘制中预览用独立 group,与 channel 预览同理,不混进 markerGroup
+    const facilityDraftGroup = new Group();
+    scene.add(facilityDraftGroup);
+    facilityDraftGroupRef.current = facilityDraftGroup;
 
     const camera = new PerspectiveCamera(60, el.clientWidth / el.clientHeight, 0.1, 100_000);
 
@@ -244,7 +251,13 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       } else if (event.key === "2") {
         applyView(computeTopView(rootBoundingBox));
       } else if (event.key === "Escape") {
-        useToolStore.getState().cancelChannelDraft();
+        // 按 mode 区分取消哪个 draft,不合并(CHANNEL 稳定性隔离原则)
+        const mode = useToolStore.getState().mode;
+        if (mode === "create-channel") {
+          useToolStore.getState().cancelChannelDraft();
+        } else if (mode === "create-facility") {
+          useToolStore.getState().cancelFacilityDraft();
+        }
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -324,9 +337,9 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     }
 
     /**
-     * create-waypoint/create-channel/create-dock 三个绘制模式共用的贴地拾取逻辑:按当前加载的
+     * create-waypoint/create-channel/create-dock/create-facility 四个绘制模式共用的贴地拾取逻辑:按当前加载的
      * 是流式八叉树还是整体加载,分派到 pickGround/pickGroundFlat;都没加载完成时
-     * 返回 null(调用方视为"暂不处理,不产生任何提示")。抽成共享函数避免三个
+     * 返回 null(调用方视为"暂不处理,不产生任何提示")。抽成共享函数避免四个
      * 模式分支各自重复一遍这段 if/else。
      */
     function pickGroundAtClientPoint(clientX: number, clientY: number): GroundPickResult | null {
@@ -384,6 +397,21 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         return;
       }
 
+      // FACILITY 与 CHANNEL 同属 LineString 折线族,交互完全同构(走同一套贴地拾取 +
+      // confident 判定),但 draft action 各自独立(CHANNEL 稳定性隔离原则)
+      if (mode === "create-facility") {
+        const pick = pickGroundAtClientPoint(event.clientX, event.clientY);
+        if (!pick) {
+          return;
+        }
+        if (!pick.confident) {
+          useToolStore.getState().setPickError("无法确定落点,请在点云密集处重试");
+          return;
+        }
+        useToolStore.getState().addFacilityDraftPoint(pick.position);
+        return;
+      }
+
       const ray = rayFromClientPoint(camera, renderer.domElement, event.clientX, event.clientY);
       const raycaster = new Raycaster();
       raycaster.set(ray.origin, ray.direction);
@@ -394,10 +422,13 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     renderer.domElement.addEventListener("click", handleClick);
 
     function handleDblClick() {
-      if (useToolStore.getState().mode !== "create-channel") {
-        return;
+      const mode = useToolStore.getState().mode;
+      // 用 if/else if 区分,不合并 CHANNEL 与 FACILITY 的 draft action(CHANNEL 稳定性隔离原则)
+      if (mode === "create-channel") {
+        useToolStore.getState().finishChannelDraft(crypto.randomUUID());
+      } else if (mode === "create-facility") {
+        useToolStore.getState().finishFacilityDraft(crypto.randomUUID());
       }
-      useToolStore.getState().finishChannelDraft(crypto.randomUUID());
     }
     renderer.domElement.addEventListener("dblclick", handleDblClick);
 
@@ -485,6 +516,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   const features = useEffectiveFeatures();
   const selectedFeatureId = useToolStore((state) => state.selectedFeatureId);
   const channelDraftPoints = useToolStore((state) => state.channelDraftPoints);
+  const facilityDraftPoints = useToolStore((state) => state.facilityDraftPoints);
 
   useEffect(() => {
     const group = markerGroupRef.current;
@@ -499,6 +531,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
         group.add(buildChannelMarker(feature, feature.id === selectedFeatureId));
       } else if (feature.featureType === "DOCK") {
         group.add(buildDockMarker(feature, feature.id === selectedFeatureId));
+      } else if (feature.featureType === "FACILITY") {
+        group.add(buildFacilityMarker(feature, feature.id === selectedFeatureId));
       }
     }
   }, [features, selectedFeatureId]);
@@ -517,6 +551,19 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       group.add(buildChannelDraftPreview(channelDraftPoints));
     }
   }, [channelDraftPoints]);
+
+  // 绘制中的 FACILITY 预览,镜像 channel 预览:独立 group(facilityDraftGroupRef),
+  // 不混进 markerGroup,理由同 channel 预览注释。
+  useEffect(() => {
+    const group = facilityDraftGroupRef.current;
+    if (!group) {
+      return;
+    }
+    group.clear();
+    if (facilityDraftPoints && facilityDraftPoints.length > 0) {
+      group.add(buildFacilityDraftPreview(facilityDraftPoints));
+    }
+  }, [facilityDraftPoints]);
 
   return (
     <div ref={containerRef} data-testid="scene-canvas" style={{ width: "100%", height: "100%" }}>
