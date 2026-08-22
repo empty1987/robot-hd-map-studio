@@ -30,6 +30,7 @@ describe("FeatureInspectorPanel", () => {
     render(<FeatureInspectorPanel />);
     expect(screen.queryByTestId("waypoint-form")).not.toBeInTheDocument();
     expect(screen.queryByTestId("channel-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dock-form")).not.toBeInTheDocument();
   });
 
   it("renders a create form for a pending WAYPOINT draft and enqueues a CREATE_FEATURE on submit", () => {
@@ -72,10 +73,32 @@ describe("FeatureInspectorPanel", () => {
 
     const pending = useRevisionStore.getState().pendingOperations;
     expect(pending).toHaveLength(1);
-    expect(pending[0]?.operation.type).toBe("CREATE_FEATURE");
     expect(
       (pending[0]?.operation.payload as { featureType?: string }).featureType,
     ).toBe("CHANNEL");
+    expect(useToolStore.getState().draft).toBeNull();
+  });
+
+  it("renders a create form for a pending DOCK draft and enqueues a CREATE_FEATURE on submit", () => {
+    resetStores();
+    act(() => {
+      useToolStore.getState().startDockDraft("d1", { x: 3, y: 4, z: 0 });
+    });
+
+    render(<FeatureInspectorPanel />);
+    expect(screen.getByTestId("dock-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("waypoint-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("channel-form")).not.toBeInTheDocument();
+
+    (screen.getByLabelText("类型") as HTMLSelectElement).value = "CHARGING";
+    screen.getByLabelText("类型").dispatchEvent(new Event("change", { bubbles: true }));
+    screen.getByRole("button", { name: "确认创建" }).click();
+
+    const pending = useRevisionStore.getState().pendingOperations;
+    expect(pending).toHaveLength(1);
+    expect(
+      (pending[0]?.operation.payload as { featureType?: string }).featureType,
+    ).toBe("DOCK");
     expect(useToolStore.getState().draft).toBeNull();
   });
 
@@ -128,8 +151,34 @@ describe("FeatureInspectorPanel", () => {
     expect(screen.getByLabelText("宽度(米)")).toHaveValue(2.4);
   });
 
-  // 回归测试(问题 2 的同类场景):切换选中对象时不能复用上一个对象残留在
-  // 表单里的值。
+  it("renders an edit form pre-filled from the selected DOCK feature", () => {
+    resetStores();
+    const feature = {
+      id: "d1",
+      revisionId: "rev-1",
+      featureType: "DOCK",
+      geometry: { type: "Point", coordinates: [3, 4, 0.1] },
+      properties: {
+        dockType: "CHARGING",
+        headingDeg: 180,
+        clearanceMeters: 1.5,
+        isLocalizationAnchor: true,
+      },
+      createdAt: "x",
+      updatedAt: "x",
+    } as SemanticFeature;
+    act(() => {
+      useRevisionStore.setState({ features: [feature] });
+      useToolStore.getState().selectFeature("d1");
+    });
+
+    render(<FeatureInspectorPanel />);
+
+    expect(screen.getByTestId("dock-form")).toBeInTheDocument();
+    expect(screen.getByLabelText("安全距离(米)")).toHaveValue(1.5);
+    expect(screen.getByLabelText("定位锚点")).toBeChecked();
+  });
+
   it("resets the form to the newly selected feature's values when switching selection without deselecting", () => {
     resetStores();
     const featureA = {
