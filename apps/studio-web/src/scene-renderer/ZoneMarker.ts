@@ -9,6 +9,7 @@ import {
   ShapeGeometry,
   SphereGeometry,
   BufferGeometry,
+  DoubleSide,
 } from "three";
 import type { SemanticFeature } from "@hdmap/contracts";
 
@@ -39,6 +40,10 @@ interface DraftPoint {
 /**
  * 用外环坐标构造闭合边线(LineLoop)。LineLoop 会自动把最后一个点连回第一个点,
  * 因此即使外环首尾不重复也能闭合。坐标拷贝到新数组,不 mutate 传入参数。
+ *
+ * 注:GeoJSON 约定外环首尾点重复,传入完整 ring 时末点与首点重合会产生一段零长度
+ * 线段——LineLoop 渲染无副作用(不报错、不可见),且 buildZoneMarker 的 Shape 构造
+ * 需要完整闭合环,故此处不裁尾点。
  */
 function lineLoopFromRing(
   coordinates: [number, number, number][],
@@ -84,7 +89,7 @@ export function buildZoneMarker(feature: SemanticFeature, selected: boolean): Gr
       color,
       transparent: true,
       opacity: FILL_OPACITY,
-      side: 0x0, // DoubleSide,避免法向反方向不可见
+      side: DoubleSide, // 双面渲染,避免法向反方向不可见
     }),
   );
   fillMesh.position.z = first[2];

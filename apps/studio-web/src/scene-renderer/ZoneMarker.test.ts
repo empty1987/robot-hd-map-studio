@@ -68,7 +68,7 @@ describe("buildZoneDraftPreview", () => {
       { x: 3, y: 0, z: 0 },
       { x: 3, y: 3, z: 0 },
     ]);
-    expect(group.children.length).toBeGreaterThanOrEqual(1);
+    expect(group.children.length).toBe(1);
   });
 
   it("预览不挂 userData.featureId(不可拾取选中)", () => {
