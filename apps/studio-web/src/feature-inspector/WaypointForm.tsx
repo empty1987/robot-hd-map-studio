@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { WAYPOINT_TASK_TYPES, type WaypointFormValues } from "../editor-tools/waypointOperations.js";
 import { useNativeValueSync } from "./useNativeValueSync.js";
+import { FeatureFormShell } from "./FeatureFormShell.js";
 
 interface WaypointFormProps {
   mode: "create" | "edit";
@@ -18,6 +19,7 @@ const DEFAULT_VALUES: WaypointFormValues = { taskType: "", label: "", headingDeg
  * WAYPOINT 属性表单:taskType(枚举下拉)/label(文本)/headingDeg(数值)。
  * 表单值是组件内部状态,不受父组件的提交结果驱动重置——服务端校验失败时
  * (errorMessage 非空)必须保留用户已经填写的内容,不能替用户清空重填。
+ * 提交/取消/删除二次确认由 FeatureFormShell 承载,不在这里重复实现。
  */
 export function WaypointForm({
   mode,
@@ -29,7 +31,6 @@ export function WaypointForm({
 }: WaypointFormProps) {
   const [values, setValues] = useState<WaypointFormValues>({ ...DEFAULT_VALUES, ...initialValues });
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const labelRef = useNativeValueSync<HTMLInputElement>((raw) =>
     setValues((v) => ({ ...v, label: raw })),
@@ -49,7 +50,15 @@ export function WaypointForm({
   }
 
   return (
-    <form data-testid="waypoint-form" onSubmit={handleSubmit}>
+    <FeatureFormShell
+      testId="waypoint-form"
+      mode={mode}
+      validationError={validationError}
+      errorMessage={errorMessage}
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      onDelete={onDelete}
+    >
       <label>
         任务类型
         <select
@@ -72,29 +81,6 @@ export function WaypointForm({
         航向角(度)
         <input ref={headingDegRef} type="number" defaultValue={values.headingDeg} />
       </label>
-      {validationError ? <div role="alert">{validationError}</div> : null}
-      {errorMessage ? <div role="alert">{errorMessage}</div> : null}
-      <button type="submit">{mode === "create" ? "确认创建" : "保存"}</button>
-      <button type="button" onClick={onCancel}>
-        取消
-      </button>
-      {mode === "edit" && onDelete ? (
-        confirmingDelete ? (
-          <span>
-            确认删除?
-            <button type="button" onClick={onDelete}>
-              确认
-            </button>
-            <button type="button" onClick={() => setConfirmingDelete(false)}>
-              取消
-            </button>
-          </span>
-        ) : (
-          <button type="button" onClick={() => setConfirmingDelete(true)}>
-            删除
-          </button>
-        )
-      ) : null}
-    </form>
+    </FeatureFormShell>
   );
 }
