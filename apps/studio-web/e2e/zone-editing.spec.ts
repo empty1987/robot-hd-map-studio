@@ -27,7 +27,18 @@ test.describe("zone editing", () => {
     await expect(page.getByTestId("zone-form")).toBeVisible();
     // ZoneForm 的下拉 label 是"类型"(与 FacilityForm 一致),enabled 默认勾选无需操作。
     await page.getByLabel("类型").selectOption("NO_GO_ZONE");
+    // 断言实际提交给后端的 Polygon 外环坐标数组恰好是 4 个点(3 个用户顶点 + 闭合
+    // 首点),不含双击手势产生的残留重复坐标——回归 finalizeZoneDraftPoints 曾经的
+    // CRITICAL bug(残留重复点会让闭合环中间嵌入一条退化的零长度边,提交 5 个点)。
+    const submitResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes("/feature-operations") && response.request().method() === "POST",
+    );
     await page.getByRole("button", { name: "确认创建" }).click();
+    const submitRequestBody = (await submitResponse).request().postDataJSON() as {
+      operations: { payload: { geometry?: { coordinates: unknown[][] } } }[];
+    };
+    expect(submitRequestBody.operations[0]?.payload.geometry?.coordinates[0]).toHaveLength(4);
 
     await expect(page.getByTestId("status-bar")).toContainText("区域:1");
     await expect(page.getByTestId("save-status")).toContainText("已保存", { timeout: 10_000 });
@@ -48,10 +59,10 @@ test.describe("zone editing", () => {
 
     await page.getByRole("button", { name: "创建区域" }).click();
     const canvas = page.getByTestId("scene-canvas");
-    // 先 click(560,308) 追加点 A,再 dblclick(560,308):dblclick 会先派发一次 click
-    // (与 A 同坐标被 finalizeZoneDraftPoints 当作双击重复点丢弃),再派发 dblclick
-    // 触发 finish。finishZoneDraft 调 finalize:points=[A,A重复] → slice(0,-1) → [A]
-    // → 首尾重合不追加 → 1 点 <3 → null,提示"区域至少需要 3 个落点"。
+    // 先 click(560,308) 追加点 A,再 dblclick(560,308):dblclick 本身会先后触发 2 次
+    // click 再触发 dblclick,均落在与 A 相同的坐标,累计 points=[A,A,A]。
+    // finalizeZoneDraftPoints 剥离全部末尾连续重复坐标后仅剩 [A] → 首尾重合不追加
+    // → 1 点 <3 → null,提示"区域至少需要 3 个落点"。
     await canvas.click({ position: { x: 560, y: 308 } });
     await canvas.dblclick({ position: { x: 560, y: 308 } });
 

@@ -8,11 +8,16 @@ import {
 } from "./facilityOperations.js";
 
 describe("finalizeFacilityDraftPoints", () => {
-  it("去掉双击重复点后 >=2 返回前 N-1 点", () => {
-    const pts = [{ x: 1, y: 2, z: 3 }, { x: 4, y: 5, z: 6 }, { x: 4, y: 5, z: 6 }];
+  it("剥离末尾全部重复点后 >=2 返回(真实事件流:click(p1) click(p2) dblclick(p2),dblclick 本身触发 2 次 click)", () => {
+    const pts = [
+      { x: 1, y: 2, z: 3 },
+      { x: 4, y: 5, z: 6 },
+      { x: 4, y: 5, z: 6 },
+      { x: 4, y: 5, z: 6 },
+    ];
     expect(finalizeFacilityDraftPoints(pts)).toEqual([{ x: 1, y: 2, z: 3 }, { x: 4, y: 5, z: 6 }]);
   });
-  it("去重后 <2 返回 null", () => {
+  it("去重后 <2 返回 null(真实事件流:单独 dblclick 触发 2 次 click)", () => {
     expect(finalizeFacilityDraftPoints([{ x: 1, y: 2, z: 3 }, { x: 1, y: 2, z: 3 }])).toBeNull();
   });
 });

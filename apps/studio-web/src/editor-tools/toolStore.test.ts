@@ -21,32 +21,29 @@ describe("finalizeChannelDraftPoints", () => {
     expect(finalizeChannelDraftPoints([])).toBeNull();
   });
 
-  it("returns null when there is 1 accumulated point (0 after dropping the dblclick dup)", () => {
-    expect(finalizeChannelDraftPoints([{ x: 0, y: 0, z: 0 }])).toBeNull();
+  it("returns null when a lone dblclick only accumulates one repeated point (real browser: dblclick alone fires 2 click events at the same coordinate)", () => {
+    const p1 = { x: 0, y: 0, z: 0 };
+    expect(finalizeChannelDraftPoints([p1, p1])).toBeNull();
   });
 
-  it("returns null when there are 2 accumulated points (1 after dropping the dblclick dup)", () => {
-    expect(
-      finalizeChannelDraftPoints([
-        { x: 0, y: 0, z: 0 },
-        { x: 1, y: 1, z: 0 },
-      ]),
-    ).toBeNull();
-  });
-
-  it("drops the last point and returns the rest when there are 3 accumulated points", () => {
+  it("drops all trailing duplicates from a real two-point draw (click(p1) click(p2) dblclick(p2) fires 4 click events: p1, p2, p2, p2)", () => {
     const p1 = { x: 0, y: 0, z: 0 };
     const p2 = { x: 1, y: 1, z: 0 };
-    const p3 = { x: 1.01, y: 1.01, z: 0 };
-    expect(finalizeChannelDraftPoints([p1, p2, p3])).toEqual([p1, p2]);
+    expect(finalizeChannelDraftPoints([p1, p2, p2, p2])).toEqual([p1, p2]);
   });
 
-  it("preserves point order for longer polylines", () => {
+  it("preserves point order for longer polylines and still strips all trailing duplicates (click(p1) click(p2) click(p3) dblclick(p3))", () => {
     const p1 = { x: 0, y: 0, z: 0 };
     const p2 = { x: 1, y: 0, z: 0 };
     const p3 = { x: 2, y: 0, z: 0 };
-    const p4 = { x: 2.01, y: 0, z: 0 };
-    expect(finalizeChannelDraftPoints([p1, p2, p3, p4])).toEqual([p1, p2, p3]);
+    expect(finalizeChannelDraftPoints([p1, p2, p3, p3, p3])).toEqual([p1, p2, p3]);
+  });
+
+  it("only strips trailing duplicates, not an earlier point that happens to share coordinates with the end", () => {
+    const p1 = { x: 0, y: 0, z: 0 };
+    const p2 = { x: 1, y: 0, z: 0 };
+    // p1 与末尾坐标相同,但不相邻——不应被误剥离,折线首尾重合是合法几何(闭环通道)。
+    expect(finalizeChannelDraftPoints([p1, p2, p1, p1])).toEqual([p1, p2, p1]);
   });
 });
 
@@ -138,11 +135,12 @@ describe("useToolStore", () => {
     ]);
   });
 
-  it("finishChannelDraft with enough points produces a CHANNEL draft and clears channelDraftPoints", () => {
+  it("finishChannelDraft with enough points produces a CHANNEL draft and clears channelDraftPoints (real click(p1) click(p2) dblclick(p2) sequence: dblclick alone fires 2 click events)", () => {
     act(() => {
       useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
       useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
-      useToolStore.getState().addChannelDraftPoint({ x: 1.01, y: 1.01, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
       useToolStore.getState().finishChannelDraft("channel-1");
     });
     expect(useToolStore.getState().channelDraftPoints).toBeNull();
@@ -156,10 +154,10 @@ describe("useToolStore", () => {
     });
   });
 
-  it("finishChannelDraft with too few points sets a pick error and produces no draft", () => {
+  it("finishChannelDraft with too few points sets a pick error and produces no draft (real lone-dblclick sequence: 2 click events at the same point)", () => {
     act(() => {
       useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
-      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
       useToolStore.getState().finishChannelDraft("channel-1");
     });
     expect(useToolStore.getState().channelDraftPoints).toBeNull();
@@ -185,12 +183,12 @@ describe("useToolStore", () => {
   });
 
   describe("FACILITY 草稿", () => {
-    it("多点累计 + 双击去重后产生 draft", () => {
+    it("多点累计 + 双击去重后产生 draft(真实事件流:click(p1) click(p2) dblclick(p2),dblclick 本身触发 2 次 click)", () => {
       const { result } = renderHook(() => useToolStore());
       act(() => result.current.setMode("create-facility"));
       act(() => result.current.addFacilityDraftPoint({ x: 1, y: 2, z: 3 }));
       act(() => result.current.addFacilityDraftPoint({ x: 4, y: 5, z: 6 }));
-      // 模拟双击:第二次 click 已追加点,finishFacilityDraft 去掉最后一个双击重复点
+      act(() => result.current.addFacilityDraftPoint({ x: 4, y: 5, z: 6 }));
       act(() => result.current.addFacilityDraftPoint({ x: 4, y: 5, z: 6 }));
       act(() => result.current.finishFacilityDraft("f1"));
       expect(result.current.draft).toEqual({
@@ -204,12 +202,11 @@ describe("useToolStore", () => {
       expect(result.current.facilityDraftPoints).toBeNull();
     });
 
-    it("finishFacilityDraft 点数不足时清空并提示", () => {
+    it("finishFacilityDraft 点数不足时清空并提示(真实事件流:单独 dblclick 触发 2 次 click,剥离后剩 1 个点)", () => {
       const { result } = renderHook(() => useToolStore());
       act(() => result.current.setMode("create-facility"));
       act(() => result.current.addFacilityDraftPoint({ x: 1, y: 2, z: 3 }));
-      act(() => result.current.addFacilityDraftPoint({ x: 4, y: 5, z: 6 }));
-      // 只有 2 个点,双击去掉 1 个后剩 1 个 < 2
+      act(() => result.current.addFacilityDraftPoint({ x: 1, y: 2, z: 3 }));
       act(() => result.current.finishFacilityDraft("f1"));
       expect(result.current.draft).toBeNull();
       expect(result.current.facilityDraftPoints).toBeNull();
@@ -226,17 +223,16 @@ describe("useToolStore", () => {
   });
 
   describe("ZONE 草稿", () => {
-    it("create-zone 多点累计 + 双击去重闭合后产生 ZONE draft", () => {
+    it("create-zone 多点累计 + 双击去重闭合后产生 ZONE draft(真实事件流:click(p1) click(p2) click(p3) dblclick(p3),dblclick 本身触发 2 次 click)", () => {
       act(() => {
         useToolStore.getState().setMode("create-zone");
         useToolStore.getState().addZoneDraftPoint({ x: 0, y: 0, z: 0 });
         useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
         useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
-        // 第 4 个点模拟浏览器 dblclick 事件之前派发的第 2 次 click(末点重复),
-        // finalizeZoneDraftPoints 的 slice(0,-1) 依赖此重复点存在才正确去重。
+        useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
         useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
       });
-      expect(useToolStore.getState().zoneDraftPoints).toHaveLength(4);
+      expect(useToolStore.getState().zoneDraftPoints).toHaveLength(5);
       act(() => {
         useToolStore.getState().finishZoneDraft("z-1");
       });
@@ -254,16 +250,16 @@ describe("useToolStore", () => {
       expect(useToolStore.getState().zoneDraftPoints).toBeNull();
     });
 
-    it("create-zone 点数不足清空并提示", () => {
+    it("create-zone 点数不足清空并提示(真实事件流:click(p1) click(p2) dblclick(p2),剥离后仅 2 个不同顶点)", () => {
       act(() => {
         useToolStore.getState().setMode("create-zone");
         useToolStore.getState().addZoneDraftPoint({ x: 0, y: 0, z: 0 });
         useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
-        // 末点重复模拟 dblclick 前的第二次 click(真实流程:2 顶点 + 双击)
+        useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
         useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
         useToolStore.getState().finishZoneDraft("z-1");
       });
-      // finalize:[p1,p2,p2]→slice(0,-1)→[p1,p2]→闭合→[p1,p2,p1]=3<4→null
+      // finalize:[p1,p2,p2,p2]→剥离连续重复→[p1,p2]→闭合→[p1,p2,p1]=3<4→null
       expect(useToolStore.getState().draft).toBeNull();
       expect(useToolStore.getState().zoneDraftPoints).toBeNull();
       expect(useToolStore.getState().pickError).toContain("区域至少需要 3 个落点");

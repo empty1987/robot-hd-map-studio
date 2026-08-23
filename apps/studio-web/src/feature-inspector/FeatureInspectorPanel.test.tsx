@@ -60,9 +60,11 @@ describe("FeatureInspectorPanel", () => {
   it("renders a create form for a pending CHANNEL draft and enqueues a CREATE_FEATURE on submit", () => {
     resetStores();
     act(() => {
+      // 真实事件流:click(p1) click(p2) dblclick(p2),dblclick 本身触发 2 次 click
       useToolStore.getState().addChannelDraftPoint({ x: 0, y: 0, z: 0 });
       useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
-      useToolStore.getState().addChannelDraftPoint({ x: 1.01, y: 1.01, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
+      useToolStore.getState().addChannelDraftPoint({ x: 1, y: 1, z: 0 });
       useToolStore.getState().finishChannelDraft("channel-1");
     });
 
@@ -109,9 +111,10 @@ describe("FeatureInspectorPanel", () => {
     resetStores();
     act(() => {
       useToolStore.getState().setMode("create-facility");
+      // 真实事件流:click(p1) click(p2) dblclick(p2),dblclick 本身触发 2 次 click
       useToolStore.getState().addFacilityDraftPoint({ x: 0, y: 0, z: 0 });
       useToolStore.getState().addFacilityDraftPoint({ x: 2, y: 3, z: 0 });
-      // 模拟双击:第二次 click 已追加重复点,finishFacilityDraft 去掉最后一个双击重复点
+      useToolStore.getState().addFacilityDraftPoint({ x: 2, y: 3, z: 0 });
       useToolStore.getState().addFacilityDraftPoint({ x: 2, y: 3, z: 0 });
       useToolStore.getState().finishFacilityDraft("fac-1");
     });
@@ -138,10 +141,11 @@ describe("FeatureInspectorPanel", () => {
     resetStores();
     act(() => {
       useToolStore.getState().setMode("create-zone");
+      // 真实事件流:click(p1) click(p2) click(p3) dblclick(p3),dblclick 本身触发 2 次 click
       useToolStore.getState().addZoneDraftPoint({ x: 0, y: 0, z: 0 });
       useToolStore.getState().addZoneDraftPoint({ x: 3, y: 0, z: 0 });
       useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
-      // 模拟双击:第二次 click 已追加重复点,finishZoneDraft 去掉最后一个双击重复点
+      useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
       useToolStore.getState().addZoneDraftPoint({ x: 3, y: 3, z: 0 });
       useToolStore.getState().finishZoneDraft("zone-1");
     });
