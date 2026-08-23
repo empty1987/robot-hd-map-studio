@@ -28,11 +28,22 @@ public class ValidationController {
         this.validationService = validationService;
     }
 
-    /** 冻结当前草稿快照并创建校验运行。 */
+    /**
+     * 冻结当前草稿快照并创建校验运行,随后同步推进到终态(PASSED/BLOCKED/FAILED)。
+     *
+     * <p>编排分两步(TX1 提交后才发 HTTP,约束 8):
+     * <ol>
+     *   <li>{@code startValidation}(TX1):冻结快照 + 建 RUNNING run,事务提交后才发 HTTP。
+     *   <li>{@code runToCompletion}(非事务):取快照 + manifest 包围盒 → 调 map-worker → TX2 写终态。
+     * </ol>
+     */
     @PostMapping("/map-sessions/{sessionId}/revision/validate")
     @PreAuthorize("hasRole('MAP_EDITOR')")
     public ValidationRun startValidation(@PathVariable UUID sessionId) {
-        return validationService.startValidation(sessionId);
+        // TX1:冻结快照 + 建 RUNNING run(M2-1 已实现),提交后才发 HTTP(约束 8)
+        var running = validationService.startValidation(sessionId);
+        // 非事务编排:取上下文 → 调 worker → TX2 写终态
+        return validationService.runToCompletion(running.getId());
     }
 
     /** 读取校验运行状态与摘要。 */
