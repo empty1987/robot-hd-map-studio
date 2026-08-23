@@ -3,6 +3,7 @@ import { useTriggerValidation } from "./useTriggerValidation.js";
 import { useValidationIssues } from "./useValidationIssues.js";
 import { IssueRow } from "./IssueRow.js";
 import { useRevisionStore } from "../revision-store/useRevisionStore.js";
+import { ApiClientError, describeApiError } from "../api-client/errors.js";
 
 interface ValidationPanelProps {
   sessionId: string;
@@ -91,6 +92,26 @@ export function ValidationPanel({ sessionId, token }: ValidationPanelProps) {
           {status === "FAILED" && (
             <div role="alert" style={{ color: "#ef6c00" }}>
               校验失败,请重试
+            </div>
+          )}
+          {/* 网络错误通道:与后端 FAILED 终态不同——这里是 HTTP 失败(断网/5xx/token 过期),
+              后端并未返回终态 run。提交校验失败时 run 仍为 undefined,用户看不到反馈,故单独提示。 */}
+          {trigger.isError && !run && (
+            <div role="alert" style={{ color: "#d32f2f" }}>
+              提交校验失败:
+              {trigger.error instanceof ApiClientError
+                ? describeApiError(trigger.error)
+                : "发生未知错误"}
+            </div>
+          )}
+          {/* 问题列表拉取失败:issuesQuery.data ?? [] 兜底为空数组,会导致 BLOCKED 徽章
+              显示但列表空白,故单独提示用户列表加载失败。 */}
+          {issuesQuery.isError && (
+            <div role="alert" style={{ color: "#d32f2f" }}>
+              问题列表加载失败:
+              {issuesQuery.error instanceof ApiClientError
+                ? describeApiError(issuesQuery.error)
+                : "发生未知错误"}
             </div>
           )}
           {issues.length > 0 && (

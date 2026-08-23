@@ -179,4 +179,20 @@ describe("ValidationPanel", () => {
     expect(rows[0].textContent).toContain("TOPO-201");
     expect(rows[1].textContent).toContain("GEOM-101");
   });
+
+  // 网络错误通道(全分支审查 MEDIUM):trigger 失败时 run 仍为 undefined,
+  // 后端未返回终态,需单独提示用户"提交校验失败",避免"点了没反应"。
+  it("提交校验网络失败时显示提交校验失败提示", async () => {
+    resetStores();
+    // triggerValidation reject 模拟网络/HTTP 错误(ApiClientError 或通用 Error)
+    mockTriggerValidation.mockRejectedValue(new Error("网络断开"));
+
+    renderWithProviders(<ValidationPanel sessionId="s1" token="t1" />);
+    screen.getByRole("button", { name: "提交校验" }).click();
+
+    // 网络错误提示出现(非 ApiClientError 走"发生未知错误"分支)
+    expect(await screen.findByText(/提交校验失败/)).toBeInTheDocument();
+    // run 仍 undefined,按钮文案保持"提交校验"(未拿到终态)
+    expect(screen.getByRole("button", { name: "提交校验" })).toBeInTheDocument();
+  });
 });
