@@ -24,10 +24,41 @@ export class ApiClient {
   }
 
   async get<T>(path: string): Promise<T> {
-    let response: Response;
+    const response = await this.request(path, {});
+    if (!response.ok) {
+      throw await toApiClientError(response);
+    }
+    return parseJson<T>(response);
+  }
+
+  async post<T>(
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<T> {
+    const response = await this.request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw await toApiClientError(response);
+    }
+    return parseJson<T>(response);
+  }
+
+  async del(path: string, headers: Record<string, string> = {}): Promise<void> {
+    const response = await this.request(path, { method: "DELETE", headers });
+    if (!response.ok) {
+      throw await toApiClientError(response);
+    }
+  }
+
+  private async request(path: string, init: RequestInit): Promise<Response> {
     try {
-      response = await fetch(`${this.baseUrl}${path}`, {
-        headers: { Authorization: `Bearer ${this.token}` },
+      return await fetch(`${this.baseUrl}${path}`, {
+        ...init,
+        headers: { Authorization: `Bearer ${this.token}`, ...init.headers },
       });
     } catch {
       throw new ApiClientError({
@@ -37,21 +68,19 @@ export class ApiClient {
         traceId: null,
       });
     }
+  }
+}
 
-    if (!response.ok) {
-      throw await toApiClientError(response);
-    }
-
-    try {
-      return (await response.json()) as T;
-    } catch {
-      throw new ApiClientError({
-        code: "NETWORK_ERROR",
-        message: `响应解析失败(HTTP ${response.status})`,
-        status: response.status,
-        traceId: null,
-      });
-    }
+async function parseJson<T>(response: Response): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiClientError({
+      code: "NETWORK_ERROR",
+      message: `响应解析失败(HTTP ${response.status})`,
+      status: response.status,
+      traceId: null,
+    });
   }
 }
 

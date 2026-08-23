@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { ChunkManifest } from "@hdmap/contracts";
+import type { PointCloudManifest } from "@hdmap/contracts";
 import { ApiClient } from "../api-client/client.js";
 import { ApiClientError } from "../api-client/errors.js";
 
@@ -16,10 +16,10 @@ export function manifestRetryDelay(attemptIndex: number): number {
 }
 
 export function useManifest(sessionId: string, token: string) {
-  return useQuery<ChunkManifest, ApiClientError>({
+  return useQuery<PointCloudManifest, ApiClientError>({
     queryKey: ["manifest", sessionId],
     queryFn: () =>
-      new ApiClient({ token }).get<ChunkManifest>(
+      new ApiClient({ token }).get<PointCloudManifest>(
         `/map-sessions/${sessionId}/point-cloud/manifest`,
       ),
     retry: (_failureCount, error) => shouldRetryManifestFetch(error),

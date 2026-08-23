@@ -1,4 +1,4 @@
-import type { MapSession, ChunkManifest, ApiError, Role } from "../index.js";
+import type { MapSession, PointCloudManifest, ApiError, Role } from "../index.js";
 
 // 断言 1:MapSession 必须包含状态机与资产绑定字段。
 const sampleSession: MapSession = {
@@ -10,12 +10,17 @@ const sampleSession: MapSession = {
   createdAt: "2026-08-06T00:00:00Z",
 };
 
-// 断言 2:ChunkManifest 必须携带坐标基准与轨迹,防止前端在渲染前拿不到坐标系。
-const sampleManifest: ChunkManifest = {
+// 断言 2:PointCloudManifest 必须携带坐标基准与轨迹,防止前端在渲染前拿不到坐标系。
+const sampleManifest: PointCloudManifest = {
   pointCloudAssetId: sampleSession.id,
   srid: 4547,
   origin: { srid: 4547, x: 0, y: 0, z: 0 },
-  chunks: [],
+  boundingBox: [0, 0, 0, 100, 100, 10],
+  potree: {
+    metadataUri: "https://example.com/metadata.json",
+    octreeUri: "https://example.com/octree.bin",
+    hierarchyUri: "https://example.com/hierarchy.bin",
+  },
   trajectory: [],
 };
 

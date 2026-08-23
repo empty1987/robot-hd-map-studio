@@ -39,7 +39,9 @@ class FlywayMigrationTest {
                             "map_session",
                             "point_cloud_asset",
                             "map_revision",
-                            "edit_operation");
+                            "edit_operation",
+                            "semantic_feature",
+                            "feature_relation");
         }
     }
 }

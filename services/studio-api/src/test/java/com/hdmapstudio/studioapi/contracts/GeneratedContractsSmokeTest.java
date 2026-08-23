@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
 import com.hdmapstudio.studioapi.contracts.EditOperationInput;
+import com.hdmapstudio.studioapi.contracts.FeatureRelation;
 import com.hdmapstudio.studioapi.contracts.MapRevision;
+import com.hdmapstudio.studioapi.contracts.SemanticFeature;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +30,7 @@ class GeneratedContractsSmokeTest {
         PointCloudAsset asset = new PointCloudAsset();
         asset.setSha256("a".repeat(64));
 
-        // CoordinateOrigin 是顶层共享类型,PointCloudAsset/ChunkManifest/
+        // CoordinateOrigin 是顶层共享类型,PointCloudAsset/PointCloudManifest/
         // MapProject 的 origin 字段都直接引用它(与 contracts schema 名
         // 一一对应)。x/y/z 在契约里是不带 format 的 number,
         // openapi-generator 默认映射为 BigDecimal,故用 BigDecimal.ZERO
@@ -65,5 +67,50 @@ class GeneratedContractsSmokeTest {
         assertThat(revision.getVersion()).isEqualTo(0L);
         assertThat(lockResponse.getVersion()).isEqualTo(0L);
         assertThat(operation.getPayload()).containsEntry("k", "v");
+    }
+
+    @Test
+    void semanticFeatureAndFeatureRelationCarryFreeFormGeometryAndProperties() {
+        // geometry/properties 生成为 Map<String, Object>,与 EditOperationInput.payload
+        // 同一种 openapi-generator 自由格式对象映射方式——FeatureModule 在 Java 代码里
+        // 做结构性校验,契约层不限定具体子类型的字段形状。
+        SemanticFeature feature = new SemanticFeature();
+        feature.setFeatureType("CHANNEL");
+        feature.setGeometry(java.util.Map.of("type", "LineString"));
+        feature.setProperties(java.util.Map.of("widthMeters", 2.5));
+
+        FeatureRelation relation = new FeatureRelation();
+        relation.setRelationType("CONNECTS");
+        relation.setFromFeatureId(java.util.UUID.randomUUID());
+        relation.setToFeatureId(java.util.UUID.randomUUID());
+
+        assertThat(feature.getGeometry()).containsEntry("type", "LineString");
+        assertThat(feature.getProperties()).containsEntry("widthMeters", 2.5);
+        assertThat(relation.getFromFeatureId()).isNotEqualTo(relation.getToFeatureId());
+    }
+
+    @Test
+    void pointCloudManifestCarriesThreePotreeUrisNotFlatChunkList() {
+        // M0-6:ChunkManifest/ChunkDescriptor(扁平 chunk 列表)已被 PointCloudManifest/
+        // PotreeAssetLocation(固定 3 个短时预签名 URL)整体取代,验证新 schema 的
+        // 字段形状——尤其是 boundingBox 六元组(供前端初始取景,不依赖八叉树加载完成)
+        // 和 potree 三个 URI 字段都能正确回读。
+        PotreeAssetLocation potree = new PotreeAssetLocation();
+        potree.setMetadataUri("https://minio.local/bucket/potree/metadata.json?sig=abc");
+        potree.setOctreeUri("https://minio.local/bucket/potree/octree.bin?sig=abc");
+        potree.setHierarchyUri("https://minio.local/bucket/potree/hierarchy.bin?sig=abc");
+
+        PointCloudManifest manifest = new PointCloudManifest();
+        manifest.setPointCloudAssetId(java.util.UUID.randomUUID());
+        manifest.setSrid(4547);
+        manifest.setOrigin(new CoordinateOrigin());
+        manifest.setBoundingBox(java.util.List.of(
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.valueOf(100), BigDecimal.valueOf(100), BigDecimal.TEN));
+        manifest.setPotree(potree);
+        manifest.setTrajectory(java.util.List.of());
+
+        assertThat(manifest.getBoundingBox()).hasSize(6);
+        assertThat(manifest.getPotree().getOctreeUri()).contains("octree.bin");
     }
 }

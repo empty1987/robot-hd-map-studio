@@ -11,9 +11,9 @@ export type CoordinateOrigin = components["schemas"]["CoordinateOrigin"];
 export type MapProject = components["schemas"]["MapProject"];
 export type MapSession = components["schemas"]["MapSession"];
 export type PointCloudAsset = components["schemas"]["PointCloudAsset"];
-export type ChunkDescriptor = components["schemas"]["ChunkDescriptor"];
+export type PotreeAssetLocation = components["schemas"]["PotreeAssetLocation"];
 export type TrajectoryKeyframe = components["schemas"]["TrajectoryKeyframe"];
-export type ChunkManifest = components["schemas"]["ChunkManifest"];
+export type PointCloudManifest = components["schemas"]["PointCloudManifest"];
 export type RegisterPointCloudAssetRequest =
   components["schemas"]["RegisterPointCloudAssetRequest"];
 export type CreateMapProjectRequest =
@@ -27,3 +27,5 @@ export type SubmitOperationsRequest =
   components["schemas"]["SubmitOperationsRequest"];
 export type SubmitOperationsResponse =
   components["schemas"]["SubmitOperationsResponse"];
+export type SemanticFeature = components["schemas"]["SemanticFeature"];
+export type FeatureRelation = components["schemas"]["FeatureRelation"];

@@ -128,6 +128,94 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /map-revisions/{revisionId}/feature-operations:
+    post:
+      operationId: submitFeatureOperations
+      summary: 幂等提交一批语义对象/关系编辑操作,整批原子应用
+      security:
+        - bearerAuth: [MAP_EDITOR]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+        - name: X-Lock-Token
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitOperationsRequest"
+      responses:
+        "200":
+          description: 操作批次已应用(或识别为纯重试)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmitOperationsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /map-revisions/{revisionId}/features:
+    get:
+      operationId: listSemanticFeatures
+      summary: 列出草稿下全部存活语义对象
+      security:
+        - bearerAuth:
+            [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+      responses:
+        "200":
+          description: 语义对象列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SemanticFeature"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /map-revisions/{revisionId}/relations:
+    get:
+      operationId: listFeatureRelations
+      summary: 列出草稿下全部存活对象关系
+      security:
+        - bearerAuth:
+            [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - $ref: "#/components/parameters/RevisionId"
+      responses:
+        "200":
+          description: 关系列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/FeatureRelation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /map-projects:
     post:
       operationId: createMapProject
@@ -213,11 +301,11 @@ paths:
         - $ref: "#/components/parameters/SessionId"
       responses:
         "200":
-          description: 分块 manifest
+          description: manifest 已就绪
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ChunkManifest"
+                $ref: "#/components/schemas/PointCloudManifest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -388,6 +476,8 @@ components:
         - REVISION_NOT_FOUND
         - LOCK_CONFLICT
         - REVISION_CONFLICT
+        - FEATURE_VALIDATION_ERROR
+        - FEATURE_CONFLICT
         - VALIDATION_ERROR
         - INTERNAL_ERROR
 
@@ -535,27 +625,19 @@ components:
         manifestUri:
           type: string
 
-    ChunkDescriptor:
+    PotreeAssetLocation:
       type: object
-      required: [chunkId, lod, boundingBox, pointCount, uri]
+      required: [metadataUri, octreeUri, hierarchyUri]
       properties:
-        chunkId:
+        metadataUri:
           type: string
-        lod:
-          type: integer
-          minimum: 0
-        boundingBox:
-          type: array
-          minItems: 6
-          maxItems: 6
-          items:
-            type: number
-          description: "[minX, minY, minZ, maxX, maxY, maxZ]"
-        pointCount:
-          type: integer
-        uri:
+          description: PotreeConverter 产出的 metadata.json,短时预签名访问 URL
+        octreeUri:
           type: string
-          description: 短时预签名访问 URL
+          description: PotreeConverter 产出的 octree.bin,短时预签名访问 URL
+        hierarchyUri:
+          type: string
+          description: PotreeConverter 产出的 hierarchy.bin,短时预签名访问 URL
 
     TrajectoryKeyframe:
       type: object
@@ -575,9 +657,9 @@ components:
           type: string
           format: date-time
 
-    ChunkManifest:
+    PointCloudManifest:
       type: object
-      required: [pointCloudAssetId, srid, origin, chunks, trajectory]
+      required: [pointCloudAssetId, srid, origin, boundingBox, pointCount, potree, trajectory]
       properties:
         pointCloudAssetId:
           type: string
@@ -586,10 +668,23 @@ components:
           type: integer
         origin:
           $ref: "#/components/schemas/CoordinateOrigin"
-        chunks:
+        boundingBox:
           type: array
+          minItems: 6
+          maxItems: 6
           items:
-            $ref: "#/components/schemas/ChunkDescriptor"
+            type: number
+          description: "[minX, minY, minZ, maxX, maxY, maxZ],取自 PotreeConverter metadata.json 的 boundingBox,供前端初始取景使用,不需要等八叉树加载完成"
+        pointCount:
+          type: integer
+          format: int64
+          description: "点云总点数,取自 PotreeConverter metadata.json 的 points 字段"
+        rawPointsUri:
+          type: string
+          nullable: true
+          description: "点数不超过全量加载阈值时,指向原始点云文件的短时预签名 URL;超过阈值时为 null,前端改用 potree 流式八叉树"
+        potree:
+          $ref: "#/components/schemas/PotreeAssetLocation"
         trajectory:
           type: array
           items:
@@ -676,3 +771,61 @@ components:
           format: int64
         appliedCount:
           type: integer
+
+    SemanticFeature:
+      type: object
+      required: [id, revisionId, featureType, geometry, properties, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        revisionId:
+          type: string
+          format: uuid
+          readOnly: true
+        featureType:
+          type: string
+          description: "CHANNEL / ZONE / WAYPOINT / DOCK / FACILITY"
+        geometry:
+          type: object
+          additionalProperties: true
+          description: GeoJSON Geometry(LineString/Polygon/Point,坐标含 Z)
+        properties:
+          type: object
+          additionalProperties: true
+          description: 按 featureType 有不同必填键,见蓝图 4.2
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+        updatedAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    FeatureRelation:
+      type: object
+      required: [id, revisionId, relationType, fromFeatureId, toFeatureId, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        revisionId:
+          type: string
+          format: uuid
+          readOnly: true
+        relationType:
+          type: string
+          description: "CONNECTS / BELONGS_TO / APPLIES_RULE / ASSOCIATED_TASK"
+        fromFeatureId:
+          type: string
+          format: uuid
+        toFeatureId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true

@@ -2,6 +2,8 @@ import Fastify from "fastify";
 import { pathToFileURL } from "node:url";
 import { StorageClient } from "./storageClient.js";
 import { StudioApiClient } from "./studioApiClient.js";
+import { pcdToLas } from "./pcdToLas.js";
+import { convertToOctree } from "./convertToOctree.js";
 import {
   processAsset,
   Sha256MismatchError,
@@ -30,7 +32,12 @@ export function buildServer() {
   // TODO(M3) 一致。
   app.post<{ Body: ProcessAssetRequest }>("/internal/process-asset", async (request, reply) => {
     try {
-      const manifest = await processAsset(request.body, { storage, studioApi });
+      const manifest = await processAsset(request.body, {
+        storage,
+        studioApi,
+        pcdToLas,
+        convertToOctree,
+      });
       return reply.status(200).send(manifest);
     } catch (error) {
       if (error instanceof Sha256MismatchError) {

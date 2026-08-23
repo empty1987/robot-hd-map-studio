@@ -44,7 +44,15 @@ async function ensureBucket(): Promise<void> {
 export interface RegisteredFixture {
   sessionId: string;
   viewerToken: string;
+  /**
+   * 编辑锁按 JWT 的 subject 判定持有者(见 RevisionService#acquireOrRenewLock):
+   * 同一 subject 重复获取视为续期,不会返回 409 LOCK_CONFLICT。因此模拟"第二个
+   * 用户"的锁冲突场景必须用一个不同 subject 的 MAP_EDITOR 令牌,不能只是在另一个
+   * 浏览器 context 里重放同一个 viewerToken。
+   */
+  viewerTokenB: string;
   wrongRoleToken: string;
+  reviewerToken: string;
 }
 
 /**
@@ -143,8 +151,14 @@ export async function registerFixture(): Promise<RegisteredFixture> {
   }
 
   const viewerToken = await issueToken("e2e-viewer", ["MAP_EDITOR"]);
+  // 与 viewerToken 同权限但 subject 不同的第二个编辑者,用于真实触发 409
+  // LOCK_CONFLICT(同一 subject 重复获取只是续期,见上方接口注释)。
+  const viewerTokenB = await issueToken("e2e-viewer-b", ["MAP_EDITOR"]);
   // ROBOT_GATEWAY 不在会话/manifest 读取端点允许的角色列表里,用于验证鉴权阻断。
   const wrongRoleToken = await issueToken("e2e-wrong-role", ["ROBOT_GATEWAY"]);
+  // MAP_REVIEWER 能读会话/manifest,但 revision/lock 与 feature-operations 都要求
+  // MAP_EDITOR——用于验证 M1-3a 的"无编辑角色仍只读,不显示编辑工具"。
+  const reviewerToken = await issueToken("e2e-reviewer", ["MAP_REVIEWER"]);
 
-  return { sessionId: session.id, viewerToken, wrongRoleToken };
+  return { sessionId: session.id, viewerToken, viewerTokenB, wrongRoleToken, reviewerToken };
 }

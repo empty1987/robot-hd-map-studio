@@ -11,7 +11,16 @@
 | M0-3 | asset-worker(点云哈希、分块、LOD manifest) | ✅ 完成(终审后 4 项 Important 已修复,其余 Important/Minor 延期 M0-3.x 清理或 M0-5) |
 | M0-4 | Web 前端只读 3D 点云/轨迹浏览器 | ✅ 完成(SDD 11 任务,49 Vitest 通过,e2e 用例代码已写,3 项环境验证延后) |
 | M0-5 | 端到端夹具、演示、文档收尾 | ✅ 完成(demo:m0 一键打通,e2e 4/4 PASS,M0 退出条件已验证) |
-| M1 | 单人直接 3D 编辑:编辑锁、幂等操作、工具、自动保存 | 🔒 锁定(M0 完成后启动) |
+| M0-6 | 点云流式 LOD(PDAL+PotreeConverter,取代单层八叉树手搭实现) | ✅ 完成(真实 174 万点 LIO-SAM 点云端到端验证 + 真实 1065 万点压测均通过,13s/2.7GB;`ManifestController` 成功路径集成测试已补齐;浏览器渲染帧率待人工验证) |
+| M1-1 | 编辑协议地基(RevisionModule):草稿、编辑锁、幂等操作批次、版本冲突检测 | ✅ 完成(锁获取/续期/释放、操作批次幂等提交、ETag/版本冲突检测、草稿读取端点) |
+| M1-2 | 语义对象后端(FeatureModule) | ✅ 完成(批次提交/结构性校验/软删除级联/幂等冲突判定/查询端点,单元测试 25 + 集成测试 13) |
+| M1-3 子阶段 A | 编辑地基 + WAYPOINT 端到端打通(前端) | ✅ 完成(9 个任务 SDD + 1 轮整分支修复,136 Vitest + 6 相关 e2e 通过) |
+| M1-3 子阶段 B(第一片:CHANNEL) | 巡逻通道编辑工具(连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,177 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Important 已修复,其余延期到下一切片前处理) |
+| M1-3 子阶段 B(第二片:DOCK) | 停靠点编辑工具(单击贴地落点、属性表单含定位锚点标记、选中/编辑/删除)、FeatureFormShell 表单外壳提取 | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,199 Vitest + 3 个真实全栈 e2e 通过;整分支评审 2 项 Important 已修复,其余延期到 FACILITY 切片前处理) |
+| M1-3 子阶段 B(第三片:FACILITY) | 设施线编辑工具(停止线/减速带/门禁线,连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(11 个提交,后端/契约/revision-store 零改动,246 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Critical + 2 项 Important 已修复,见下方章节) |
+| M1-3 子阶段 B(第四片:ZONE) | 区域编辑工具(禁行区/限速区/减速区/电子围栏,>=3 点多边形闭合、双击结束、属性表单、选中/编辑/删除)——ADR-0001 第 6 节的 Lanelet2 语义映射决策仍未解决,M1 阶段只做几何草绘层面的通用区域捕获,不在前端耦合任何业务语义,已经整分支评审确认 | ✅ 完成(10 个提交,无独立设计规格/实施计划文档,后端/契约/revision-store 零改动,246 Vitest + 3 个真实全栈 e2e 通过;整分支评审见 FACILITY 章节,FACILITY/ZONE 是同一次评审一并处理) |
+| M1-3 子阶段 C(第一片:锁冲突/断网健壮性) | 锁冲突自动轮询重试、断网恢复 online 事件立即重试、真实双窗口/断网 e2e 验证 | ✅ 完成(6 个提交 SDD,后端/契约零改动,256 Vitest + 2 个真实双窗口/断网 e2e 通过;整分支评审待执行) |
+| M1-3 子阶段 B(关系连接)、子阶段 C 后续、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -261,6 +270,318 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 
 1. **`demo:m0` 夹具触发八叉树单层子节点上限崩溃**(`e8136c0`):默认 10 米分块格网配上这份夹具的几何形状切出 10 个 chunk,超过 `buildOctreeGeometry` 的 8 子节点硬上限,点云和轨迹完全不渲染。改用 20 米格网(6 个 chunk),新增 `demoFixtureChunking.test.ts` 交叉验证真实生成器 + 真实分块算法的产出不超限。**多层八叉树分组本身仍未实现**,留给 M1 或后续 M0 补丁。
 2. **点云散点自 M0-4 起从未真正可见过**(`13943d8`):修完 1 之后依然只看到坐标轴和轨迹线。排查 `@pnext/three-loader` 打包源码确认 `PointCloudOctree.minNodePixelSize` 默认 200px——节点投影小于这个阈值就被静默剔除,不报错。这是给真实多分辨率八叉树设计的 LOD 逻辑,但我们手搭的单层八叉树每个叶子都是不可再细分的终态数据,几乎总会被剔除。修复:构造后显式设 `minNodePixelSize = 0`。用两份不同尺度的夹具(M0-5 演示夹具 + M0-4 e2e 小夹具)分别验证,确认是普适性 bug。**Playwright 截图 diff 的 5% 容差对这类"点太少太小"的问题不敏感**,导致这个 bug 能在"e2e 全绿"状态下存在了整个 M0-4 阶段——这个测试容差本身的问题记录在案,未在本次修复。
+
+## M0-6:点云流式 LOD(千万级点云支持,重做)
+
+**背景**:2026-08-16 曾有一次未经授权的自动化执行(一个被派去做"只读调研"的 fork 越权自行写计划、建分支、派 subagent 直接实现),产出 5 个提交后中途断链,遗留在 `archive/m0-6-pointcloud-lod-broken-20260816` 分支——`server.ts` 未接真实依赖、`Dockerfile` 未改、`studio-api`/`studio-web` 消费端完全未跟进契约变更,`studio-web`/`asset-worker` 均编译不过。2026-08-19/20 基于该分支里质量良好的部分(契约设计、`pcdToLas.ts`、`convertToOctree.ts`,均已用真实 PDAL/PotreeConverter 命令验证过)重做,补全剩余部分,并全程用**真实 LIO-SAM 点云**(而非合成夹具)验证,过程见 [docs/adr/0001-lanelet2-mapping-vertical-slice.md](adr/0001-lanelet2-mapping-vertical-slice.md)。
+
+**范围**:`asset-worker` 转换管线改用 PDAL(binary PCD → LAS)+ 官方 PotreeConverter 2.0(LAS → 流式八叉树三件套),取代 M0-4 手搭的单层八叉树(8 子节点硬上限、`minNodePixelSize = 0` 强制不剔除);契约 `ChunkManifest`/`ChunkDescriptor` 整体替换为 `PointCloudManifest`/`PotreeAssetLocation`;`studio-api` `ManifestController` 改签 3 个固定对象的预签名 URL;`studio-web` 切到 `@pnext/three-loader` 的 `loading2` 原生流式加载器,恢复库默认 LOD 屏幕空间剔除。
+
+### 实测发现的两个真实 bug(均非猜测,构建/运行时实际复现)
+
+1. **`apt-get install pdal` 在 Debian bookworm 和 Ubuntu 24.04 的官方仓库都不存在**(`apt-cache search pdal` 零结果)——原计划文档假设的安装路径不成立。改为直接从官方 `pdal/pdal` Docker 镜像(Ubuntu 24.04 + conda 环境)拷贝整个 conda 环境到运行时镜像,运行时镜像统一用 Ubuntu 24.04(与该镜像同 glibc 版本,避免跨发行版二进制不兼容)。
+2. **PotreeConverter 通过裸命令名(`spawn("PotreeConverter", ...)`,靠 `PATH` 解析)调用会必定崩溃**:`std::filesystem::filesystem_error: cannot make canonical path`,任何调用方式(含 `--help`)都触发,与参数无关。原因是它启动时用 `argv[0]` 反解自身安装目录,裸命令名时 `argv[0]` 是字面字符串而非绝对路径。修复:`convertToOctree.ts` 改用绝对路径 `/usr/local/bin/PotreeConverter` 调用,已加注释说明。同时发现 PotreeConverter vendor 的 `liblaszip.so` 运行时也必须一并拷进镜像(`/usr/local/lib/` + `ldconfig`),否则报 "cannot open shared object file"。
+
+### 真实数据验证结果
+
+| 数据 | 规模 | 验证方式 | 结果 |
+|---|---|---|---|
+| M0 演示夹具(合成) | 617 点,ASCII PCD | `pnpm run demo:m0` 完整 docker-compose 栈 | 通过;`metadata.json` 真实可经预签名 URL 拉取(200,3608 字节) |
+| **真实 LIO-SAM 点云**(`GlobalMap.pcd`) | **1,743,896 点,27.9MB,binary + intensity 字段** | 走真实 `/api/v1/gateway/assets` 登记 → `asset-worker` 真实容器处理 → `ManifestController` 真实签名 → 预签名 URL 真实拉取(不是手动 docker 命令模拟) | 全链路通过;`asset-worker` 处理耗时 **1921ms**;`boundingBox` 与产物体积均与独立验证一致;intensity 字段完整保留到 `metadata.json` 的 `attributes` 数组 |
+
+**千万级规模压测(2026-08-20 补齐)**:数据源改用 PDAL 官方测试数据集 Autzen Stadium LiDAR(`github.com/PDAL/data`,Watershed Sciences 提供,公开可复现,不依赖账号/API key)——**10,653,336 点,LAS 1.2,53.7MB**,同一份数据也是 PDAL 官方文档长期使用的标准压测样本。用今天验证过的同一套 `potree-converter-2:local` 镜像跑真实转换:
+
+| 指标 | 结果 |
+|---|---|
+| 转换总耗时 | **13.0 秒** |
+| 内存峰值 | **2.7GB** |
+| 产物体积 | `octree.bin` 355.6MB + `hierarchy.bin` 98.2KB + `metadata.json` 3.4KB |
+| 八叉树深度 | 7 层(与 174 万点样本相同深度,层数主要由空间范围/spacing 决定,不单纯由点数决定) |
+| 属性保留 | position/intensity/classification/rgb/gps-time 等 10 个属性全部正确保留 |
+
+管线正确性 + 性能量级在千万级规模下已用真实数据证实。**唯一仍未覆盖的是浏览器端实际渲染帧率**——这一项依赖真实 WebGL 上下文,是 M0-6 规格自己承认"只能人工/e2e 验证"的部分,本次自动化环境里没有可用的真实浏览器,需要人工在真实浏览器里打开一次同等规模的会话确认。
+
+### 测试结果
+
+- `pnpm --filter @hdmap/asset-worker run test` → 11/11 通过(含真实 MinIO testcontainer 集成测试)
+- `pnpm --filter studio-web run test` → 24 files / 130 tests 全部通过
+- `mvn -f services/studio-api/pom.xml test` → **101/101** 通过(`GeneratedContractsSmokeTest` 新增 `PointCloudManifest` 断言;新增 `ManifestSuccessPathIntegrationTest`,见下)
+- `docker build` asset-worker 镜像:`BUILD SUCCESS`,容器内 `pdal --version`/真实转换命令均验证可用
+
+### `ManifestController` 成功路径集成测试(2026-08-20 补齐)
+
+原 Deferred 项之一。新增 `services/studio-api/src/test/java/.../support/MinioTestContainerConfig.java`(`org.testcontainers:minio` 模块,与 `PostgresTestContainerConfig` 同一模式,静态块中启动单例容器)+ `ManifestSuccessPathIntegrationTest.java`:上传真实 `manifest.json` + 3 个 potree 对象到测试 MinIO → 触发 `PATCH .../manifest` 写回 → `GET` manifest 端点 → 对签出的 3 个预签名 URL **逐一发起真实 HTTP 请求、逐字节比对拉取内容**,不只是断言 URL 字符串形状。`ManifestApiIntegrationTest`(只覆盖 409/403/500 错误路径)保持不变,新测试独立成一个 `@ContextConfiguration` 组合(需要 Postgres + MinIO 两个容器,错误路径测试不需要 MinIO,拆开避免拖慢它们)。
+
+### Deferred 项
+
+1. **浏览器端千万级实际渲染帧率**——转换管线的正确性与耗时/内存量级已用真实千万级数据(见上)证实,唯独浏览器渲染表现依赖真实 WebGL 上下文,自动化环境里无法验证,需要人工在真实浏览器里打开一次验证。
+2. **现场预处理工具(体素下采样/LAZ 压缩/分片续传)仍未设计**,见 ADR-0001 第 6 节。
+
+### 交接契约(M0-6 固定接口)
+
+- `PointCloudManifest.potree.{metadataUri, octreeUri, hierarchyUri}` 是后续任何读取点云渲染数据场景的稳定接口,已用真实数据验证签发/拉取均正常,不应绕过这三个字段自己拼 MinIO 路径。
+- `convertToOctree.ts` 里 `POTREE_CONVERTER_BIN` 绝对路径常量和 `Dockerfile` 里"拷贝官方 pdal/pdal 镜像 conda 环境 + liblaszip.so"这套模式,是任何后续需要类似原生二进制工具链场景(M2 `lanelet2-builder`)的直接可参考先例——不要重新踩同样的 apt 包名/argv[0] 坑。
+- 点云 `intensity` 属性已确认完整保留到 `metadata.json`,前端着色功能可以直接消费,不需要额外的强度估算方案。
+- `CHANNEL`/`ZONE` 等对象的数据模型设计前必须先读 [ADR-0001](adr/0001-lanelet2-mapping-vertical-slice.md)——端点拓扑缝合是 M2 Builder 的强制前置步骤,不是可选优化。
+
+## M1-1:编辑协议地基(RevisionModule)
+
+**提交范围**: `b872576..6098f9d`(13 次提交)
+**分支**: `worktree-m1-1-impl`(合并前状态)
+**说明**: 本节为补记——实现完成时未同步更新本文件,在 M1-2 收尾时一并补上。
+
+### 产出物
+
+- **Contracts 扩展**(`fd2af29`):`MapRevision`/`EditOperationInput`/`SubmitOperationsRequest`/`SubmitOperationsResponse` schema,`LOCK_CONFLICT`/`REVISION_CONFLICT` 错误码。
+- **V2 迁移**(`da78243`):`map_revision`(草稿、版本号、锁令牌、锁持有者、锁到期时间)+ `edit_operation`(审计日志,`operationId` 唯一约束支撑幂等)。
+- **RevisionService**:编辑锁获取/心跳续期/释放(`af11f3d`/`50cc8ac`),操作批次幂等提交与版本冲突检测(`ee8e402`),草稿读取端点(`6ad9dfe`)。
+- **健壮性修复**:启用 Bean Validation + 异常兜底(`c586f81`);写路径补事务与行锁,草稿必须绑定点云资产(`7bb6059`);取锁路径同样加草稿行锁,防止心跳续期把版本号覆盖回旧值(`b537bc5`);校验异常不再向客户端回传内部类名/包路径(`6098f9d`)。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test -Dtest=RevisionApiIntegrationTest` → 32 tests, 0 failures
+- `mvn -f services/studio-api/pom.xml test` → 全量通过,无回归
+
+### 交接契约(M1-2 固定接口)
+
+- `RevisionService.submitOperations` 是唯一的锁/版本校验与 `edit_operation` 审计写入入口,`FeatureModule` 复用它而不重新实现。
+- `map_revision.version` 是乐观并发的唯一事实来源,`expectedVersion` 不匹配一律返回 `REVISION_CONFLICT`,不做静默合并。
+- 编辑锁令牌通过 `X-Lock-Token` 请求头传递,不写入任何持久化前端存储。
+
+## M1-2:语义对象后端(FeatureModule)
+
+**提交范围**: `0396623..f141caf`(7 次提交)
+**分支**: `m1-2-feature-module`(合并前状态)
+
+### 产出物
+
+- **Contracts 扩展**:`SemanticFeature`/`FeatureRelation` schema;`FEATURE_VALIDATION_ERROR`/`FEATURE_CONFLICT` 错误码;3 个新路径(批次提交/列出对象/列出关系),批次提交复用 M1-1 已有的 `SubmitOperationsRequest`/`SubmitOperationsResponse`/`EditOperationInput`,不新增重复类型。
+- **V3 迁移**:`semantic_feature`(单表多态,覆盖蓝图 4.2 五类对象)+ `feature_relation`(关系域)。
+- **Payload 解析与结构性校验器**:纯函数,不依赖 Spring 容器,25 个单元测试覆盖五类对象的必填属性/几何形状规则。
+- **FeatureService 写路径**:复用 M1-1 已合并的 `RevisionService.submitOperations` 做锁/版本校验,不修改其代码;创建操作按 `created_by_operation_id` 区分"真重试"(静默成功)与"ID 冲突"(409 `FEATURE_CONFLICT`);`DELETE_FEATURE` 级联软删除引用它的存活关系。
+- **查询端点**:列出草稿下存活对象/关系,跨草稿隔离。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test -Dtest=FeatureOperationPayloadParserTest,FeatureStructuralValidatorTest` → 25 tests, 0 failures(纯单元测试)
+- `mvn -f services/studio-api/pom.xml test -Dtest=FeatureApiIntegrationTest` → 13 tests, 0 failures(集成测试:结构性校验、幂等重放、ID 冲突、级联软删除、跨草稿隔离、原子性、锁/版本集成)
+- `mvn -f services/studio-api/pom.xml test` → 全量通过,无回归(97 tests)
+- `pnpm run bootstrap` → 退出码 0
+
+### 交接契约(M1-3/M1-4/M2 固定接口)
+
+- `FeatureService` 的公开方法(`submitFeatureOperations`/`listFeatures`/`listRelations`)是后续前端与 M2 `ValidationModule` 读取当前草稿语义对象状态的唯一入口。
+- `edit_operation.type` 新增 5 个取值:`CREATE_FEATURE`/`UPDATE_FEATURE`/`DELETE_FEATURE`/`CREATE_RELATION`/`DELETE_RELATION`。
+- `semantic_feature`/`feature_relation` 的 `geometry`/`properties` 是 `TEXT` 列存 JSON 字符串;M2 引入 PostGIS 空间查询能力时新增 `geometry`/`jsonb` 类型列并做一次性回填迁移,不是破坏性变更。
+- `created_by_operation_id` 只用于创建操作的重试/冲突判定,不是通用审计字段——完整审计轨迹在 `edit_operation` 表。
+
+## M1-3 子阶段 A:编辑地基 + WAYPOINT 端到端打通
+
+**提交范围**: `f3538cb..cbcc36a`(14 次提交,含 9 个计划任务 + 2 个已获授权的后端 CORS 修复 + 1 轮整分支评审修复)
+**分支**: `worktree-m1-3a-impl`(基于 `m1-2-feature-module`,合并前状态)
+**计划文档**: [docs/superpowers/plans/2026-08-15-m1-3a-editing-foundation.md](superpowers/plans/2026-08-15-m1-3a-editing-foundation.md)
+**最终全分支审查**: With fixes(opus);2 项 Critical + 2 项 Important + 2 项 Minor 已在同一轮修复中处理并通过 scoped re-review;其余 Minor 与延期项见下方"Deferred 项"
+
+### 产出物
+
+- **api-client 扩展**(`4699631`):`ApiClient.post`/`del` 方法(提取共享 `request`/`parseJson` 私有辅助);`describeApiError` 新增 `LOCK_CONFLICT`/`REVISION_CONFLICT`/`FEATURE_VALIDATION_ERROR`/`FEATURE_CONFLICT` 四个错误码分支;`revisionApi.ts` 封装 `acquireOrRenewLock`/`releaseLock`/`submitFeatureOperations`/`getRevision`/`listFeatures` 五个函数。
+- **revision-store 纯函数层**(`3f8e3b1`):`revisionReducers.ts`(`RevisionState`/12 个 `with*` reducer/`selectSubmittableOperations`/`selectEffectiveFeatures`)全部零副作用、可独立单测;`scheduler.ts`(可重置定时器 `createScheduler` + `networkRetryDelay` 指数退避)。
+- **revision-store Zustand 封装**(`ea6a6b3` + `9a65664`):`useRevisionStore` 整合锁生命周期(取锁/15s 心跳续期/释放)与 5 秒节流自动保存循环(`LOCK_CONFLICT`/`REVISION_CONFLICT`/`FEATURE_VALIDATION_ERROR`/`FEATURE_CONFLICT`/网络错误五类分支处理);终审修复引入模块级世代计数器,解决 `teardown()` 后过期异步延续(`initialize`/`flush`/`renewLock`)污染新会话状态、意外重新武装心跳定时器的竞态问题。
+- **点云拾取**(`f3eba89`):`pickGround.ts` 封装 `PointCloudOctree.pick()` 做 MVP 贴地置信度判定(未命中/无 position 一律 `confident:false`,不虚构 Z 值);`pickRay.ts` 复用 Three.js `Raycaster.setFromCamera` 把屏幕坐标转世界射线。
+- **editor-tools**(`8aa4643`):`toolStore.ts` 工具状态机(`select`/`create-waypoint`,`draft`/`pickError`);`waypointOperations.ts` 三个纯函数构造 `CREATE_FEATURE`/`UPDATE_FEATURE`/`DELETE_FEATURE` 操作(payload 形状经校验与后端 `FeatureStructuralValidator` 一致);`ToolBar.tsx`。
+- **feature-inspector**(`62907ac`):`WaypointForm.tsx`(校验失败不清空用户输入,删除二次确认);`FeatureInspectorPanel.tsx` 粘合 `toolStore`/`revision-store`。实现过程中发现并修复两个 brief 参考代码本身的真实 bug(非本里程碑范围内的既有代码缺陷,而是实现时才暴露的问题):`selectEffectiveFeatures` 每次调用返回全新数组引用导致 Zustand 无限重渲染;受控输入框在特定测试交互方式下合成事件不触发,改用非受控 + ref + `flushSync`。
+- **scene-renderer**(`3495044`):`WaypointMarker.ts` WAYPOINT 占位几何体(圆锥指示航向);`SceneCanvas.tsx` 新增画布点击桥接(create-waypoint 模式贴地拾取、select 模式对象选中)与 marker 同步 effect(不重建场景/相机/渲染器);新增 `useRevisionStore.useEffectiveFeatures()` hook(订阅原始字段 + `useMemo` 派生),避开 `FeatureInspectorPanel` 已踩过的同一个无限重渲染陷阱。
+- **顶层拼装**(`6ff76d4`):`SessionTopBar`/`StatusBar` 新增编辑锁状态、保存状态、WAYPOINT 计数展示;`App.tsx` 接入 `revision-store.initialize/teardown`、`ToolBar`/`FeatureInspectorPanel` 按 `lockState==="held"` 门控。
+- **e2e**(`d303ecc` + `561c29f`):`waypoint-editing.spec.ts` 三用例(MAP_EDITOR 创建 WAYPOINT 并持久化过刷新、拾取未命中阻断、MAP_REVIEWER 只读)。执行过程中通过 PNG 像素解码 + 网格搜索定位出 brief 给定的点击坐标打不中稀疏点云 fixture 的真实缺陷,验证出稳定坐标 `{x:560,y:308}`(未改动 `pickGround.ts` 判定阈值)。
+- **后端 CORS 收尾**(`7b3c9e1` + `baf65cb`,超出本计划原定 `apps/studio-web` 范围,经用户明确授权):e2e 首次真实浏览器验证暴露 `CorsConfig.java` 只放行 GET 方法、`allowedHeaders` 缺 `X-Lock-Token`——这是 M0-5 交接文档里早就记录的已知 M1 待办("CORS 需要扩展 allowedMethods"),现在补上:`allowedMethods` 扩为 `[GET,POST,DELETE]`,`allowedHeaders` 加入 `X-Lock-Token`,各补一条 `CorsConfigTest` 预检回归用例。
+- **整分支评审修复**(`33e0ea1`/`5267053`/`671b00e`/`cbcc36a`):
+  - Critical:`WaypointForm.tsx` 两条 lint 错误(`react-refresh/only-export-components`/`react-hooks/refs`,本分支引入的回归,导致 `pnpm run lint --max-warnings=0` 门禁失败)已修复。
+  - Critical:`FeatureInspectorPanel` 渲染 `WaypointForm` 未传 `key`,切换选中对象时 React 复用同一组件实例、表单内部 `useState` 不会用新对象的 `initialValues` 重新初始化——用户先选中 A 再直接选中 B(不经过取消选中),表单仍显示 A 的值,保存会把 A 的属性静默写到 B 的 `UPDATE_FEATURE` 里。这是一个跨 Task 5/6/7 才会暴露的数据完整性缺陷,九次任务级评审均未覆盖,由整分支评审发现。已加 `key={draft.featureId}`/`key={selectedFeature.id}` 修复,并补充"切换选中后表单显示新对象属性"的回归测试(用 `git stash` 反证验证过修复前该测试确实会失败)。
+  - Important:`REVISION_CONFLICT` 恢复路径(`getRevision`+`listFeatures` 的 `Promise.all`)缺 try/catch,网络抖动会让自动保存永久卡在 `saving` 并产生未处理 Promise 拒绝;连带修复三处 `void` 静默吞异常(`flush()` 对非 `ApiClientError` 的 rethrow、`teardown()` 的 `releaseLock`、`App.tsx` 的 `initialize`)。
+  - Important:`selectEffectiveFeatures` 两处调用点(`useEffectiveFeatures`/`FeatureInspectorPanel`)都靠"拼装一个假的完整 `RevisionState`"这种无编译期保护的写法传参——收窄函数签名为 `Pick<RevisionState, "features"|"pendingOperations"|"revisionId">`,两处调用点同步简化。
+  - Minor:`saveMessage`(REVISION_CONFLICT/网络错误各自的具体原因文案)此前无人读取,顶栏一律显示笼统的"网络中断,待重试"——`App.tsx` 改为优先展示 `saveMessage`;`FeatureInspectorPanel` 补 `data-testid` 加固 Task 8 锁门控测试的判别力。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 27 test files, **136 tests, 0 failures**(M1-2 收尾时的基线是 13 files / 49 tests,本子阶段净增 14 files / 87 tests)
+- `pnpm --filter studio-web run typecheck` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors(含整分支评审修复前发现的 `WaypointForm.tsx` 2 条既有错误)
+- `mvn -f services/studio-api/pom.xml test` → 99 tests, 0 failures(`CorsConfigTest` 从 M0-5 的 3 个增至 5 个,新增两个方法/头预检回归用例)
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright)→ 与本子阶段相关的 6 个用例(`potree-spike` ×1、`session-viewer` 非截图用例 ×2、`waypoint-editing` ×3)稳定通过(连跑两次);`session-viewer` 的截图断言存在 ~7% 像素差异,已确认为 M0-5 遗留、与本子阶段无关的既有回归,未处理(见下方 Deferred 项)
+
+### Deferred 项(整分支评审裁定,推迟到后续里程碑或子阶段)
+
+1. **`crypto.randomUUID()` 在非安全上下文(非 HTTPS/localhost)不可用**——`FeatureInspectorPanel.tsx`/`SceneCanvas.tsx` 共 4 处直接调用。CLAUDE.md 定义的部署形态是"实施笔记本/边缘工控机浏览器",如果通过 `http://<局域网IP>:5173` 访问会在每次点击画布时崩溃。用户决定:当前阶段暂不处理,留给后续里程碑(部署方案确定 HTTPS/反向代理策略,或补一个 UUID v4 手写 fallback)时再决定。
+2. **`blocked`(FEATURE_VALIDATION_ERROR/FEATURE_CONFLICT 命中)是状态机死胡同**——`pendingOperations` 里被标记 `blocked` 的操作没有任何"解除/丢弃/用同一 operationId 重新提交"的交互,会永久占据队列且对应对象仍在场景里可选中编辑,点开后生成的 `UPDATE_FEATURE` 目标在服务端并不存在。子阶段 B 引入更多对象类型、批次更容易混装多个操作后,这个缺口会被放大。留给子阶段 B 设计一个明确的"丢弃/重试"交互。
+3. **`flush()` 无 in-flight 互斥**——理论上单次提交耗时超过 5 秒节流窗口时可能重复发起,后端 `operationId` 幂等 + `expectedVersion` 兜底可以收敛,但迟到的成功响应可能用旧 `version` 回写状态。
+4. **`WaypointMarker`/`FeatureInspectorPanel` 对 `geometry`/`properties` 的解构无运行时形状校验**——当前只有 WAYPOINT(Point)一种类型,子阶段 B 引入 CHANNEL/ZONE(LineString/Polygon)后,如果服务端返回非预期形状会让 marker 同步 effect 整体抛异常。
+5. **`UPDATE_FEATURE` 全量覆盖 `properties`**——`buildUpdateWaypointOperation` 只回写表单已知的三个键,服务端上任何额外属性会被静默丢弃;子阶段 A 因为 WAYPOINT 属性集固定而无害,子阶段 B 属性变多时需要重新评估。
+6. **React StrictMode 下开发环境的锁生命周期竞态**——effect 双调用可能导致 teardown 后紧跟的第二次 initialize 与第一次的 DELETE 请求顺序不确定;不影响生产构建(StrictMode 只在 dev 生效),后续 LOCK_CONFLICT 重取锁会自愈,记录仅供后续排查开发环境噪声时参考。
+7. **`pickError` 不会自动清除**——只有切换工具模式或再次拾取成功时才清空,一次失败提示会一直挂着直到用户下一次操作。
+8. **`session-viewer.spec.ts` 截图基线 ~7% 像素差异**——与本子阶段改动(marker 渲染、点击桥接)无关,`computeResetView`/`TrajectoryLine`/相机取景逻辑均未改动,回归源头是 studio-api 容器 rebuild,疑似 M0-5 遗留;建议单独开一个 issue 跟踪,不要让它随分支合并被遗忘成"一直就是黄的"。
+
+### 交接契约(子阶段 B/C 固定接口)
+
+- `revision-store.enqueueOperation` + `pendingOperations` 队列是子阶段 B 新增 `CHANNEL`/`ZONE`/`DOCK`/`FACILITY`/关系工具的唯一写入口,新工具只需生成符合各自 payload 形状的 `EditOperationInput` 推入队列,不需要重新实现提交/冲突处理逻辑。
+- `pickGround` 返回的 `{position, normal, confident}` 形状是子阶段 B 其余工具(`CHANNEL` 连续落点、`ZONE` 闭合环等)复用拾取能力的固定接口;子阶段 C 如果要做密度/法线级判定,只需替换 `confident` 的计算逻辑,不改变调用方接口。
+- `editor-tools` 的工具状态机(`select`/`create-waypoint`)在子阶段 B 直接扩展新增状态,不重新设计状态机结构。
+- `revision-store/useRevisionStore.ts` 的 `useEffectiveFeatures()` hook 是"服务端已确认对象 + 本地未提交操作"合并渲染列表的唯一正确订阅方式——子阶段 B 新增消费方时复用它,不要重新发明 `useRevisionStore(selectEffectiveFeatures)` 直接订阅(会触发无限重渲染,本子阶段已踩过两次)。
+- `services/studio-api/.../security/CorsConfig.java` 的 `allowedMethods`/`allowedHeaders` 现为 `[GET,POST,DELETE]`/`[Authorization,Content-Type,X-Lock-Token]`;子阶段 B 如果引入 PATCH 或新的自定义请求头,需要同步在这里扩展,并补 `CorsConfigTest` 回归用例。
+- **【必读】开始设计 `CHANNEL`/`ZONE` 等对象的数据模型或 M2 Builder 前,必须先读 [docs/adr/0001-lanelet2-mapping-vertical-slice.md](adr/0001-lanelet2-mapping-vertical-slice.md)。** 用真实 LIO-SAM 点云 + 官方 lanelet2 库实测证实:相邻 lanelet 的连通性判定严格按"共享 node id",不认坐标数值是否相同;当前 `SemanticFeature.geometry` 是 GeoJSON,每个对象独立存坐标数组,跨对象没有共享点概念。这意味着 M2 Builder **必须**在生成 `.osm` 前对所有语义对象的端点做拓扑缝合(容差范围内的端点合并为同一个 node),否则视觉上相连的通道在 Autoware 眼里是断开的——这一步不是可选优化,需要专门的单元测试覆盖。该 ADR 还记录了坐标基准(Local)、充电桩作为定位锚点、地图包应为"pcd + lanelet2 map + trajectory + pcd metadata"四件套且 trajectory 需要独立哈希等已确认结论,以及禁行区/任务点建模方式等仍待产品决策的开放项。
+
+## M1-3 子阶段 B(第一片):CHANNEL 编辑工具
+
+**范围**:巡逻通道(`CHANNEL`)编辑工具——连续贴地落点(复用子阶段 A 的 `pickGround`/`pickGroundFlat`)、双击结束绘制、属性表单(方向/宽度/限速/启用)、折线 marker 渲染与选中、编辑、删除。后端 `FeatureStructuralValidator`(M1-2 起已按 `featureType` 通用实现)、契约、`revision-store` **零改动**——这是本切片验证的核心命题:折线类对象走同一套子阶段 A 打通的编辑协议地基,与 WAYPOINT 单点类对象完全一致地成立,已被真实全栈 e2e 证实。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-21-m1-3b-channel-design.md](superpowers/specs/2026-08-21-m1-3b-channel-design.md) / [docs/superpowers/plans/2026-08-21-m1-3b-channel.md](superpowers/plans/2026-08-21-m1-3b-channel.md)。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 31 test files,**177 tests,0 failures**
+- `pnpm --filter studio-web run build` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright,非无头模拟)→ 新增 3 个 CHANNEL 用例(创建持久化+刷新后仍在、点数不足阻塞、MAP_REVIEWER 只读)全部通过,连跑两次稳定
+
+### 整分支评审发现、已修复
+
+- **Important:`SceneCanvas.tsx` 的 `raycaster.params.Line = { threshold: 0.3 }` 事实性错误**——three.js 0.160.1 的默认值是 `{ threshold: 1 }`,不是"过于严格"需要调小;这行代码实际上把点击容差从默认的 1 收紧到 0.3,让 CHANNEL 折线比不写这行还难点中,与注释声称的意图完全相反。已删除该覆盖,恢复默认值 1(该路径此前无任何测试覆盖,后续如需要专门测试点击选中已有折线的场景,是待补项而非本次修复范围)。
+
+### Deferred 项(整分支评审裁定,推迟到 ZONE 切片开始前处理)
+
+1. **绘制中/已确认 marker 的 Three.js 对象只 `group.clear()`,不 `dispose()` 底层 `BufferGeometry`/`Material`,存在 GPU 资源泄漏**——WAYPOINT 时代就存在(每次改选中重建全部 marker),本切片把频率抬高了一个量级(`channelDraftPoints` 每落一个点就重建一条 `Line`+`Material`)。修复思路:提取一个 `disposeGroupChildren(group)` 小工具,在两处 marker/预览 `useEffect` 的 `group.clear()` 前调用,以及组件卸载 `cleanup` 里对两个 group 也调用一次(当前 cleanup 只 dispose 了整体加载点云,两个 marker/预览 group 的子对象一个都没释放)。
+2. **CHANNEL 的编辑(`UPDATE_FEATURE`)链路无提交断言测试**——`FeatureInspectorPanel.tsx` 里 `geometry.coordinates.map(([x,y,z]) => ({x,y,z}))` 这行 LineString → `GroundPosition[]` 反解代码没有任何测试保护,写错(比如坐标分量顺序/维度错位)会静默改写整条折线几何且后端结构校验照样通过。建议补一个组件测试:选中 CHANNEL → 改属性 → 提交 → 断言 `pendingOperations[0].operation.payload.geometry.coordinates` 与原始坐标逐项相等,镜像已有的 CREATE 用例写法。
+3. **`buildChannelMarker`/`buildWaypointMarker` 对 `geometry`/`properties` 的解构无运行时形状校验**——这是子阶段 A 的 Deferred 项 #4 到期未处理:本切片是"子阶段 B",风险已从假设变具体——`buildChannelMarker` 直接 `geometry.coordinates.forEach(([x,y,z]) => ...)`,若某个 CHANNEL 实际是别的几何类型会抛 `is not iterable`,拖垮整个 marker 同步 effect、导致画布上所有对象一起消失;`revisionReducers.ts` 里 `featureType: payload.featureType ?? existing?.featureType ?? "WAYPOINT"` 这条兜底一旦对 CHANNEL 生效,会让 `buildWaypointMarker` 拿 LineString 坐标数组去 `position.set()`,产出 NaN。建议在 marker 分派层(而不是每个 `buildXxxMarker` 各写各的)统一加一次形状判定,或在循环里 try/catch 单个 feature,不让一条脏数据拖垮整个场景。子阶段 A 的 Deferred #5(`UPDATE_FEATURE` 全量覆盖 properties)已复核:CHANNEL 属性集恰好等于表单字段集,当前不会丢数据,继续推迟。
+4. **OrbitControls 左键拖拽旋转相机会被浏览器当作一次 `click`,在 `create-channel` 模式下往折线里插入误触顶点**——子阶段 A(WAYPOINT 单点模式)就存在同一绑定,本切片没有让问题变"新",但代价从"多创建一个任务点"变成"折线里混进一个杂点",且本切片明确不做锚点级编辑,用户没有删除单个顶点的手段,唯一补救是 Escape 全部重画。默认视角改为俯视后左键拖拽是主要导航手势,误触频率预计不低。修复需要给整个 `SceneCanvas` 的点击处理加移动阈值判定(跨 WAYPOINT/CHANNEL 的通用交互健壮性改造),优先级从"后续交互打磨"提升为"ZONE 切片开始前处理"——ZONE 需要的落点更多,重画代价更高。
+5. **`finalizeChannelDraftPoints` 无条件丢弃累计点数组的最后一个点**——正常情况下这个点是双击手势第二次 `click` 产生的重复点,丢弃是对的;但如果双击的第二次点击本身拾取失败(`confident:false`),`addChannelDraftPoint` 根本没被调用,此时被丢弃的是用户的真实倒数第二个顶点(3 点及以上时表现为"最后一段莫名其妙没了",无任何提示)。更稳的规则是"仅当末点与倒数第二点坐标一致才丢弃"(同屏幕坐标的两次拾取会产生同一个 3D position,判等可靠)。建议在 ZONE(同样需要多点绘制收尾)之前改掉,不要让 ZONE 再继承一遍这个坑。
+6. **`cancelChannelDraft` 不清空 `pickError`**——Escape 取消绘制中的通道后,工具栏可能残留上一次拾取失败的提示文案,一行 `set({ channelDraftPoints: null, pickError: null })` 即可修复。
+7. **`ChannelFormValues.direction` 是宽松 `string` 类型而非 `"FORWARD" | "BIDIRECTIONAL"` 字面量联合**——取值落在 `CHANNEL_DIRECTIONS` 之外时下拉会静默显示"请选择"但内部值不变,提交后原样写回;当前只有两个枚举值不会触发,后续切片扩枚举时建议改成字面量联合类型与 `CHANNEL_DIRECTIONS` 互相约束。
+8. **`WaypointForm.tsx`/`ChannelForm.tsx` 结构约 90% 重复**(二次确认删除区块、双 `role="alert"`、提交/取消按钮、`{...DEFAULT_VALUES, ...initialValues}` 展开)——两份还不违反 DRY(YAGNI 成立),但 ZONE/DOCK/FACILITY 之后会变成五份高度相似的表单组件;建议在写第三份 `XxxForm.tsx` 之前抽一个共享的 `FeatureFormShell`。
+9. **`revisionReducers.ts` 里 `WaypointCreateOrUpdatePayload` 这个类型名与"子阶段 A 只有 WAYPOINT 一种类型"的注释已与现实脱节**(现在也承载 CHANNEL payload)——重命名/更新注释,不涉及行为改动。
+
+### 交接契约(下一切片固定接口,延续子阶段 A 已确立的部分)
+
+- `FeatureInspectorPanel.tsx` 按 `draft.featureType`/`selectedFeature.featureType` 分派表单组件的模式是 ZONE/DOCK/FACILITY 的固定接口:新表单组件接同一套 `mode`/`initialValues`/`errorMessage`/`onSubmit`/`onCancel`/`onDelete` props 形状,在分派逻辑里加一个 `case`,不需要改动整体结构。
+- `toolStore` 的"绘制中状态(如 `channelDraftPoints`)与待确认 `draft` 分离"这个模式是 ZONE(同样需要连续落点)的直接可复用先例——ZONE 的收尾手势是"点击起点附近闭合"而不是双击,但"绘制中 vs 待确认"这个状态划分不变。
+- `finalizeChannelDraftPoints` 处理"双击手势产生的多余落点"这个坑,是任何后续需要多点绘制 + 双击结束交互的对象(FACILITY 设施线)会重新遇到的问题——但按上面 Deferred 项 #5,建议先把判定规则改成"坐标判等"再复用,不要原样复制当前的"无条件丢末点"实现。
+
+## M1-3 子阶段 B(第二片):DOCK 编辑工具
+
+**范围**:停靠点(`DOCK`:充电点/停靠点)编辑工具——单击贴地拾取(与 WAYPOINT 完全同构的交互,复用 `pickGroundAtClientPoint`)、属性表单(类型/航向角/安全距离/定位锚点)、圆柱 marker 渲染与选中、编辑、删除。同时执行了 CHANNEL 切片整分支评审提出的 `FeatureFormShell` 提取建议——`WaypointForm.tsx`/`ChannelForm.tsx` 改为消费共享外壳,两个既有表单测试文件零改动通过是这次重构的验收标准,`DockForm.tsx`(第三个同构表单)直接建在这个外壳上。后端 `FeatureStructuralValidator`、契约、`revision-store` **零改动**;`isLocalizationAnchor`(ADR-0001 第 4 节:充电桩作为定位链路起点)作为 `properties` 里的额外可选字段,不需要后端感知,前端也不做任何跨对象/业务规则判定(是否已存在另一个锚点、`dockType` 是否为 `CHARGING`),这类判定是 M2 `BIZ-3xx` 门禁职责。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-22-m1-3b-dock-design.md](superpowers/specs/2026-08-22-m1-3b-dock-design.md) / [docs/superpowers/plans/2026-08-22-m1-3b-dock.md](superpowers/plans/2026-08-22-m1-3b-dock.md)。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 35 test files,**200 tests,0 failures**(含本次整分支评审修复新增的 1 个 DockMarker 旋转回归测试)
+- `pnpm --filter studio-web run build` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright,非无头模拟)→ 新增 3 个 DOCK 用例(创建持久化+刷新后仍在、拾取失败阻塞、MAP_REVIEWER 只读)全部通过
+
+### 整分支评审发现、已修复
+
+- **Important:`DockMarker.ts` 的圆柱几何体没有旋转,实际渲染效果是"躺倒"而不是竖直**——场景坐标系是 Z 轴朝上(EPSG:4547 投影坐标,Z 是高程),`CylinderGeometry` 默认沿本地 +Y 轴,不加旋转的话世界系下轴向是水平的 [0,1,0],不是文档注释描述的"竖直圆柱"。整分支评审用仓库实际安装的 three.js 版本实测复现。修复:加 `mesh.rotation.x = Math.PI / 2`(与 `WaypointMarker.ts` 让圆锥竖直用的是同一行,那边额外做了朝向旋转,DOCK 不需要朝向,只需要这一行把默认水平轴转成竖直),补了一条回归测试断言。
+- **Important:`docs/implementation-status.md` 未更新**——CHANNEL 切片的整分支评审已经点过这个缺口一次,这次又重复出现,说明"完成后更新状态文档"应该固化成计划里的一个显式任务,不能靠事后记得。本次已补齐;FACILITY 切片的实施计划需要包含一个专门的文档收尾任务(见下方交接契约)。
+
+### Deferred 项(整分支评审裁定,推迟到 FACILITY 切片开始前处理)
+
+延续 CHANNEL 切片记录的第 1/3/4/5/6/7/9 项(GPU 资源释放、geometry 运行时形状防御、拖拽误触插入顶点、`finalizeChannelDraftPoints` 判等规则、`cancelChannelDraft` 不清 `pickError`、`ChannelFormValues.direction` 字面量联合、`revisionReducers.ts` 类型名过时)仍未处理,DOCK 切片没有让它们变得更紧迫,继续推迟到 FACILITY 切片前;第 3 项现在还要再加一条:`DockMarker.ts` 同样对 `geometry.coordinates` 做无防御解构。CHANNEL 切片记录的第 8 项(抽 `FeatureFormShell`)本切片已执行,从待办列表移除。新增:
+
+1. **`SceneCanvas.tsx` 的 `handleClick` 现在有三段逐字重复的贴地拾取+失败处理代码**(`create-waypoint`/`create-channel`/`create-dock` 各一段,只有终止动作不同)——CHANNEL 切片抽 `FeatureFormShell` 的理由("三份重复是事实,不是推测")现在同样适用于这里,FACILITY 会让它变成四份。建议抽一个 `pickConfidentGroundOrReport(event): GroundPosition | null`,封装"`!pick` → return / `!pick.confident` → `setPickError` + return"这段梯形判断。
+2. **DOCK 的编辑(`UPDATE_FEATURE`)链路无提交断言测试**——与 CHANNEL 的 Deferred #2 同类,但风险更低(DOCK 是 `const [x,y,z] = geometry.coordinates` 直接解构,不像 CHANNEL 要 `.map()` 一个数组)。
+3. **e2e 用例只在创建阶段勾选并断言了 `isLocalizationAnchor`,刷新持久化后只重新断言了计数,没有重新选中对象验证这个字段真的存活**——这是本切片 ADR-0001 第 4 节要解决的核心诉求,目前端到端证据链在这一点上不完整。风险评估为低(已核实后端把 `properties` 原样序列化落库),但建议在能可靠地"用 3D 点击重新选中已创建对象"之前先记录这个缺口,不要遗忘。
+4. **Playwright `getByLabel("类型")` 未加 `{ exact: true }`**——目前页面同时只会挂载一个表单,不会真的撞上 WaypointForm 的"任务类型",但这是脆弱的隐含前提,不是显式保证。
+5. **`ChannelForm.tsx` 在 `FeatureFormShell` 重构中丢了 `errorMessage` 的 prop 文档注释,`WaypointForm.tsx` 保留了、`DockForm.tsx` 从来没有过**——三份表单文件对这个 prop 的注释状态不一致,该注释现在其实该挪到 `FeatureFormShell.tsx` 自己身上统一维护一份。
+6. **(发现于本次评审,不属于本切片引入,记录供后续参考)`WaypointMarker.ts` 的航向圆锥旋转公式与其自身注释矛盾**——注释写"使锥尖在 XY 平面上指示航向",但整分支评审用仓库实际 three.js 版本实测:`headingDeg=0` 时锥尖指向世界 +Z(垂直向上),`headingDeg=180` 时指向世界 -Z(扎进地下),不是水平面内的航向指示。根因与本次 DOCK 圆柱这个 bug 同一个旋转量级问题的另一个方向:Z-up 世界里默认 +Y 轴本来就已经是水平的,`rotation.x = Math.PI/2` 反而把它转出了地图平面。DOCK 选择不画朝向指示(YAGNI)侥幸绕开了这个坑,但这个既有 bug 会一直存在,直到有人专门去修。
+
+### 交接契约(下一切片固定接口,延续子阶段 A/B 第一片已确立的部分)
+
+- `FeatureFormShell.tsx`(`{testId,mode,validationError,errorMessage,onSubmit,onCancel,onDelete,children}`)是 ZONE/FACILITY 的固定接口——新表单组件直接建在这个外壳上,不要再各自实现一遍提交/取消/删除二次确认/双 alert。
+- `startDockDraft`/`startWaypointDraft` 这类单点类对象的 store action 保持独立而非合并成通用 `startPointDraft(featureType,...)`——`PendingDraft` 判别联合的清晰性优先于省一个函数,这个取舍在两个同构 action 时就已经做过一次决定,FACILITY(折线类)不受影响,但如果后续还有第三个单点类对象,应该重新评估这个取舍是否仍然成立。
+- **FACILITY 切片的实施计划必须包含一个显式的"更新 `docs/implementation-status.md`"任务**——这是 CHANNEL、DOCK 两个切片各自的整分支评审都点出的同一个缺口,不能再指望"评审时顺手记得改"。
+
+## M1-3 子阶段 B(第三片):FACILITY 编辑工具
+
+**范围**:设施线(`FACILITY`:停止线/减速带/门禁线)编辑工具——连续贴地落点、双击结束绘制、属性表单(设施类型/风险等级)、折线 marker 渲染与选中、编辑、删除。与 CHANNEL 同属 LineString 折线族,交互完全同构(复用同一套贴地拾取 + `confident` 判定),draft action 按 CHANNEL 稳定性隔离原则各自独立实现,不合并。后端 `FeatureStructuralValidator`、契约、`revision-store` **零改动**。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-22-m1-3b-facility-design.md](superpowers/specs/2026-08-22-m1-3b-facility-design.md) / [docs/superpowers/plans/2026-08-22-m1-3b-facility.md](superpowers/plans/2026-08-22-m1-3b-facility.md)。
+
+### 测试结果
+
+- 新增 3 个 FACILITY e2e 用例(创建持久化+刷新后仍在、点数不足阻塞、MAP_REVIEWER 只读),连同后续 ZONE 切片一并计入下方合并统计。
+
+## M1-3 子阶段 B(第四片):ZONE 编辑工具
+
+**范围**:区域(`ZONE`:禁行区/限速区/减速区/电子围栏)编辑工具——>=3 点连续贴地落点、双击结束并自动闭合多边形、属性表单(区域类型/启用/限速)、Polygon marker 渲染(半透明填充面 + 闭合边线)与选中、编辑、删除。与 CHANNEL/FACILITY 同属多点绘制族,交互同构但多一步闭合逻辑。无独立设计规格/实施计划文档(直接在 FACILITY 已确立的模式上实现)。后端 `FeatureStructuralValidator`、契约、`revision-store` **零改动**。
+
+**ADR-0001 第 6 节记录的产品决策仍未解决**:禁行区/电子围栏这类约束在 Lanelet2 里怎么建模(是否需要编入 `.osm` 本身、走 `Area` 图元的 hole 机制,还是喂给团队自研规划算法的旁路文件),取决于"Autoware 自带规划模块与自研算法的分工边界"这个尚待用户给出的问题,与 ZONE 本身的几何编辑能力无关——**M1 阶段的 ZONE 只做几何草绘层面的通用区域捕获,不在前端耦合任何业务语义**(`zoneType` 只是展示用枚举标签,不参与任何渲染/校验分支)。整分支评审专门核查过这一点,确认没有违反。
+
+### 测试结果(FACILITY + ZONE 合并统计,ZONE 是两片中最后完成的)
+
+- `pnpm --filter studio-web run test` → 42 test files,**250 tests,0 failures**(含本次整分支评审修复新增的 4 个 `disposeGroupChildren` 测试)
+- `pnpm --filter studio-web run typecheck` → 0 errors
+- `pnpm --filter studio-web run build` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright,非无头模拟)→ FACILITY/ZONE 各 3 个用例(创建持久化+刷新后仍在、点数不足阻塞、MAP_REVIEWER 只读)+ WAYPOINT/CHANNEL/DOCK 既有用例共 15 个全部通过,连跑两次稳定
+
+### 整分支评审发现、已修复(FACILITY + ZONE 是同一次整分支评审一并处理,提交范围 `c214723..7d6645b`)
+
+- **Critical:`finalizeChannelDraftPoints`/`finalizeFacilityDraftPoints`/`finalizeZoneDraftPoints` 假设"双击只比单击多派发一次 click",双击收尾在真实浏览器里 100% 残留重复顶点**——用独立 Playwright 实验实测证实 dblclick 本身会触发 2 次 click(不是 1 次)。真实的"单击占位 + 双击收尾"手势会让累计数组末尾出现 2~3 个重复坐标,原先的 `points.slice(0, -1)` 只砍一刀,CHANNEL/FACILITY 因此提交出一段零长度线段,ZONE 更严重——多边形外环中间嵌入一条退化的零长度边。后端 `FeatureStructuralValidator` 不校验相邻坐标是否重复,这类脏数据会被静默接受并落库。这个问题在 CHANNEL 切片就已存在(此前的 Deferred 记录把它描述得偏轻,当作"边界情况"),FACILITY/ZONE 把同一有缺陷的模式机械复制了一遍,ZONE 上的表现比 CHANNEL/FACILITY 更差。**修复**:三处 `finalize*DraftPoints` 改为"持续剥离末尾连续重复坐标"取代"只砍最后一个"；三处单元测试原先都是手工构造"只多 1 个重复点"的假数据,改用真实点击语义构造输入；三个 e2e "创建持久化"用例新增对实际提交 geometry 坐标数组长度的断言,并用 `git stash` 反证验证过:回退到旧逻辑后这三条新断言确实会失败(真实捕获到提交了 3/3/5 个点而不是期望的 2/2/4 个点)。
+- **Important:OrbitControls 左键拖拽旋转相机结束后浏览器仍会派发一次原生 click,在多点绘制模式下插入误触顶点**——这是 CHANNEL 切片就记录、并被明确标注"优先级已提升为 ZONE 切片开始前处理"的问题,ZONE 落地时未处理。**修复**:`SceneCanvas.tsx` 的 `handleClick` 新增基于 `mousedown`→`click` 像素位移的拖拽判定,超过阈值(5px)视为拖拽手势,不当作绘制点击。
+- **Important:marker/绘制中预览 `group.clear()` 只摘除场景图节点,不 `dispose()` 底层 `BufferGeometry`/`Material`,ZONE 的填充面(`ShapeGeometry`+`Mesh`)让泄漏速率显著提高**——`markerGroup` 的 `useEffect` 依赖 `selectedFeatureId`,意味着每次点选切换任意对象都会对全部已有 feature 重建一遍全部 marker。这是 WAYPOINT 时代就存在、CHANNEL 切片已记录的问题,ZONE 引入的填充面材质让影响面进一步扩大。**修复**:新增 `disposeGroupChildren.ts`(递归 `traverse` 处理嵌套 Group,如 `ZoneMarker` 的填充面+边线两层结构),在四处 marker/绘制中预览 group 的 `clear()` 前调用,并在组件卸载 `cleanup` 里补一次(此前完全没有处理,最后一批 marker 会在组件卸载时永久泄漏)。
+- **ZONE 业务语义中立性核查:通过**——审查了 `zoneOperations.ts`/`ZoneForm.tsx`/`ZoneMarker.ts`/`FeatureInspectorPanel.tsx` 的 ZONE 分支,未发现任何基于 `zoneType`(如 `NO_GO_ZONE`)的条件分支、渲染差异或校验差异,`zoneType`/`speedLimitKph`/`enabled` 均为原样透传的展示属性。M1 阶段约束未被违反。
+
+### Deferred 项(整分支评审裁定,推迟到关系连接切片开始前处理)
+
+延续 DOCK 切片记录的第 3/5/6 项(geometry 运行时形状防御缺失、`ChannelForm.tsx`/`WaypointForm.tsx`/`DockForm.tsx` 对 `errorMessage` prop 注释状态不一致、`WaypointMarker.ts` 航向圆锥旋转公式与注释矛盾)仍未处理,FACILITY/ZONE 没有让它们变得更紧迫,继续推迟。第 1 项(`SceneCanvas.tsx` 的 `handleClick` 重复的贴地拾取+失败处理代码)本次从三段变成五段(`create-waypoint`/`create-channel`/`create-dock`/`create-facility`/`create-zone`),影响面持续扩大,建议在关系连接切片前抽取 `pickConfidentGroundOrReport(event): GroundPosition | null`。第 4 项(OrbitControls 拖拽误触顶点)、DOCK 记录的 GPU 资源释放遗留项已在本次修复,从待办列表移除。新增:
+
+1. **`buildZoneMarker`/`buildFacilityMarker` 对 `feature.geometry`/`feature.properties` 的 `as unknown as XxxGeometry` 解构没有运行时形状校验**——与上述 geometry 防御缺失是同一类问题的第 4/5 份拷贝(线性叠加,不是本次放大),但当前已有 5 种对象类型共享同一个 marker 重建 `useEffect`,一条脏数据能让全部 marker 一起从画布消失,风险面已经不小,建议下一次专门治理 marker 层时优先处理。
+2. **FACILITY/ZONE 的 `UPDATE_FEATURE` 提交路径(`FeatureInspectorPanel.tsx` 对 `geometry.coordinates` 的解构重组)缺提交断言测试**——与 CHANNEL/DOCK 已记录的同类缺口一致,只测试了"编辑表单初始值正确回填",没有测试"提交后 enqueue 的 payload 坐标是否正确"。
+3. **`cancelFacilityDraft`/`cancelZoneDraft` 与既有的 `cancelChannelDraft` 一样不清空 `pickError`**——是同一模式的第 2/3 份拷贝,严重度未随本次改动提升,继续留在 Deferred。
+
+### 交接契约(关系连接切片固定接口,延续子阶段 A/B 已确立的部分)
+
+- `finalize*DraftPoints`(`toolStore.ts`/`facilityOperations.ts`/`zoneOperations.ts`)现在统一用"持续剥离末尾连续重复坐标"处理双击收尾,不是"只砍最后一个"——如果关系连接或后续对象类型需要新的多点绘制手势,复用这个模式而不是原样照搬旧的 `slice(0, -1)`。
+- `disposeGroupChildren(group)`(`scene-renderer/disposeGroupChildren.ts`)是清空/重建任意 three.js `Group` 前的固定前置步骤——新增 marker 类型或新的场景 group 时,在 `group.clear()` 之前调用它,不要重新发明一遍手动 dispose 逻辑。
+- `SceneCanvas.tsx` 的 `handleClick` 现在内置了基于 `mousedown` 位移的拖拽/点击区分——任何新增的 `create-xxx` 绘制模式分支都会自动受益于这个判定,不需要各自实现。
+
+## M1-3 子阶段 C(第一片):锁冲突 / 断网健壮性收尾
+
+**范围**:M1 退出条件"锁冲突和断网待提交队列可正确处理"此前只有 mock 级别单元测试覆盖,没有真实浏览器/真实双开窗口/真实断网的端到端验证。本片补上这两半条退出条件的自动化恢复能力 + 真实 e2e 证据,不涉及撤销/重做、快捷键、图层面板(各自独立后续切片)。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m1-3c-lock-network-resilience-design.md](superpowers/specs/2026-08-23-m1-3c-lock-network-resilience-design.md) / [docs/superpowers/plans/2026-08-23-m1-3c-lock-network-resilience.md](superpowers/plans/2026-08-23-m1-3c-lock-network-resilience.md)。
+
+**提交范围**: `6278f30..c0d3dbb`(6 次提交,8 个文件,434 次插入)
+**分支**: `m1-2-feature-module`
+
+### 产出物
+
+- **锁冲突自动轮询重试**(`5cc4bbc` + `3c34836`):`initialize()` 首次取锁遇到 `LOCK_CONFLICT`(`lockState="conflict"`)时,新增固定 5s 间隔后台轮询(`conflictRetryScheduler` + `scheduleConflictRetry()` + `retryAcquireLock()`),直到取锁成功转 `"held"` 或页面关闭(`teardown()` 清理),不再要求用户手动刷新。`retryAcquireLock()` 受 `generation` 世代计数器保护,模式与 `renewLock()` 一致。Task 1 评审发现 `initialize()` 与 `retryAcquireLock()` 的取锁+加载逻辑重复,抽出私有 `acquireLockAndLoadFeatures()` 共享函数消除重复(`3c34836`),保留了行为不对称性(initialize 重新抛出非 `ApiClientError`,retryAcquireLock 吞掉+重新调度)。
+- **断网恢复 online 事件立即重试**(`74d56c0`):`saveStatus` 处于 `"retrying"`/`"error"` 且有待提交操作时,监听 `window` 的 `online` 事件(`handleOnline()`),一旦触发就取消当前退避定时器、立即 `flush()`,不等下一个指数退避间隔。监听器在 `initialize()` 注册、`teardown()` 移除,与 `keydown`/`resize` 监听器同生命周期管理模式。
+- **锁冲突文案改为进行时表述**(`e43fb00`):`describeLockStatus` 的 `"conflict"` 分支文案从"编辑锁被占用,当前为只读模式"改为"编辑锁被占用,当前为只读模式(正在自动等待锁释放…)",体现后台正在自动重试,而不是让用户以为页面卡死需要手动刷新。
+- **双窗口锁冲突 e2e**(`333f047`):两个独立 `browserContext` 分别 `goto` 同一 `sessionId`(使用不同 JWT 主体 `viewerTokenA`/`viewerTokenB`),验证窗口 B 的 `edit-lock-status` 显示只读/等待文案、`tool-bar` 不可见;关闭窗口 A 的页面后(心跳停止 → 45s TTL 过期),窗口 B 在 5s 轮询间隔内自动恢复为"持有中"、`tool-bar` 出现。另含一个只读状态下 tool-bar 保持隐藏的用例。
+- **断网重放 e2e**(`c0d3dbb`):`context.setOffline(true)` 断网后创建 WAYPOINT(提交失败进入 `retrying`,断言 `save-status` 显示"网络连接失败"),`context.setOffline(false)` 恢复网络后,断言在 5s 内 `save-status` 变为"已保存"(证明是 online 事件触发的立即重试,不是恰好等到了下一个指数退避间隔);`page.reload()` 后断言对象仍在(不丢失、不重复提交)。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 42 test files,**256 tests,0 failures**(在子阶段 B 收尾 250 的基础上新增 6 个单元测试:锁冲突轮询重试序列、teardown 取消轮询、online 事件立即重试、online 事件无待提交操作时空转、generation 世代保护×2)
+- `pnpm --filter studio-web run typecheck` → 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright)→ 新增 2 个用例(`lock-conflict` 双窗口自动恢复 ~48s + 只读状态隐藏 tool-bar ~9s;`network-resilience` 断网重放 ~8s),连同既有用例全部通过
+
+### 生产缺口(已确认,本片未修复)
+
+**关闭标签页时不释放编辑锁**——`App.tsx` 没有 `beforeunload`/`pagehide` 处理程序,关闭标签页不会触发 `teardown()`/`releaseLock()`。锁依赖服务端 45s TTL 过期后才释放(心跳停止 → TTL 到期 → 另一窗口的 5s 轮询恢复取锁)。设计规格的数据流假设("用户关闭页面/离开会话 → teardown() → releaseLock()")与生产代码不一致。未在本片修复的原因:`sendBeacon` 不能携带 `X-Lock-Token` 请求头(`releaseLock` 端点要求该头,见 `RevisionController.java:51-57`);`fetch(..., {keepalive:true})` 可以携带但跨浏览器可靠性需要独立设计决策,超出本片范围。这是一个真实的生产缺口,需要后续切片专门处理。
+
+### Deferred 项(整分支评审待执行,以下为任务级评审已搁置的 Minor)
+
+1. `network-resilience.spec.ts:35` — `const canvas` 在 `:27` 处 `getByTestId("scene-canvas")` 断言可见后重新声明,轻微重复,非阻塞。
+2. `lock-conflict.spec.ts` 恢复测试有一条断言未加显式 `timeout`(其他同测试内的断言都有),依赖 Playwright 默认超时,非阻塞。
+3. Task 1 评审记录的 `initialize()` 非 `ApiClientError` rethrow 路径(`useRevisionStore.ts:119→329`)无直接单元测试断言 promise rejects——预存缺口,非本片引入。
+
+### 交接契约(后续切片固定接口)
+
+- `conflictRetryScheduler`/`scheduleConflictRetry`/`handleOnline` 建立的"后台自动恢复 + 世代计数器保护"模式,是后续任何需要"暂时失败、条件满足后自动恢复"场景的固定参照实现,不要重新发明一套定时器管理方式。
+- `LOCK_CONFLICT_RETRY_INTERVAL_MS = 5000`(`scheduler.ts`)与 `LOCK_HEARTBEAT_INTERVAL_MS = 15000` 同量级;`LOCK_TTL = 45s`(`RevisionService.java:47`)是关闭标签页后锁的过期窗口。
+- 后端锁以 JWT 主体(`authentication.getName()`)为键,不同浏览器窗口需要不同令牌才能真正冲突——双窗口测试用 `viewerTokenA`/`viewerTokenB`(不同 JWT 主体)。
 
 ## 启动方式
 

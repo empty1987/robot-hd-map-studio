@@ -1,22 +1,29 @@
-import { useLoadingStatsStore } from "../point-cloud-runtime/loadingStatsStore.js";
+import { useStreamingStatsStore } from "../point-cloud-runtime/streamingStatsStore.js";
+
+interface StatusBarProps {
+  waypointCount: number;
+  channelCount: number;
+  dockCount: number;
+  facilityCount: number;
+  zoneCount: number;
+}
 
 /**
- * 底部状态条:chunk 加载/失败统计。真实多级 LOD 与帧率展示留待后续性能
- * 里程碑——M0 单 LOD 下没有有意义的 LOD 切换数字可展示。
+ * 底部状态条:流式八叉树可见点数/节点数/加载进度 + 当前草稿下的 WAYPOINT/CHANNEL/
+ * DOCK/FACILITY/ZONE 计数(M1-3B 第二/三片起新增 DOCK/FACILITY/ZONE)。
  */
-export function StatusBar() {
-  const chunkStatus = useLoadingStatsStore((state) => state.chunkStatus);
-  const statuses = Object.values(chunkStatus);
-  const loaded = statuses.filter((status) => status === "loaded").length;
-  const failed = statuses.filter((status) => status === "failed").length;
-  const total = statuses.length;
+export function StatusBar({ waypointCount, channelCount, dockCount, facilityCount, zoneCount }: StatusBarProps) {
+  const { visiblePointCount, visibleNodeCount, progress } = useStreamingStatsStore();
 
   return (
     <footer data-testid="status-bar">
       <span>
-        区块加载:{loaded}/{total}
+        可见点数:{visiblePointCount.toLocaleString()} · 可见节点:{visibleNodeCount} · 进度:
+        {Math.round(progress * 100)}%
       </span>
-      {failed > 0 ? <span role="alert">部分区块加载失败:{failed}</span> : null}
+      <span>
+        任务点:{waypointCount} · 通道:{channelCount} · 停靠点:{dockCount} · 设施:{facilityCount} · 区域:{zoneCount}
+      </span>
     </footer>
   );
 }
