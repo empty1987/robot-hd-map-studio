@@ -29,6 +29,7 @@ import {
 } from "./revisionReducers.js";
 import {
   createScheduler,
+  LOCK_CONFLICT_RETRY_INTERVAL_MS,
   LOCK_HEARTBEAT_INTERVAL_MS,
   networkRetryDelay,
   SAVE_THROTTLE_MS,
@@ -51,6 +52,7 @@ export type RevisionStore = RevisionState & RevisionStoreActions;
 // 之间存在,定时器句柄同理——它们不是需要触发重渲染的数据,不属于 Zustand state。
 const saveScheduler = createScheduler();
 const heartbeatScheduler = createScheduler();
+const conflictRetryScheduler = createScheduler();
 let client: ApiClient | null = null;
 let currentSessionId: string | null = null;
 let networkErrorAttempt = 0;
@@ -68,6 +70,46 @@ let networkErrorAttempt = 0;
 let generation = 0;
 
 export const useRevisionStore = create<RevisionStore>((set, get) => {
+  function scheduleConflictRetry() {
+    conflictRetryScheduler.schedule(() => {
+      void retryAcquireLock();
+    }, LOCK_CONFLICT_RETRY_INTERVAL_MS);
+  }
+
+  async function retryAcquireLock() {
+    const myGeneration = generation;
+    if (!client || !currentSessionId || get().lockState !== "conflict") {
+      return;
+    }
+    const activeClient = client;
+    const activeSessionId = currentSessionId;
+    try {
+      const lockResponse = await acquireOrRenewLock(activeClient, activeSessionId);
+      if (generation !== myGeneration) {
+        return;
+      }
+      set(withLockAcquired(get(), lockResponse));
+      scheduleHeartbeat();
+      const features = await listFeatures(activeClient, lockResponse.revisionId);
+      if (generation !== myGeneration) {
+        return;
+      }
+      set(withFeaturesLoaded(get(), features));
+    } catch (error) {
+      if (generation !== myGeneration) {
+        return;
+      }
+      if (error instanceof ApiClientError) {
+        set(withLockUnavailable(get(), describeApiError(error)));
+        scheduleConflictRetry();
+        return;
+      }
+      // 非 ApiClientError 的未知异常:和 renewLock() 的瞬时错误处理一致,按原间隔重试
+      // 而不是让轮询永久停止。
+      scheduleConflictRetry();
+    }
+  }
+
   function scheduleHeartbeat() {
     heartbeatScheduler.schedule(() => {
       void renewLock();
@@ -273,6 +315,7 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
         }
         if (error instanceof ApiClientError) {
           set(withLockUnavailable(get(), describeApiError(error)));
+          scheduleConflictRetry();
           return;
         }
         throw error;
@@ -285,6 +328,7 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       generation += 1;
       saveScheduler.cancel();
       heartbeatScheduler.cancel();
+      conflictRetryScheduler.cancel();
       const state = get();
       if (client && state.revisionId && state.lockToken && state.lockState === "held") {
         // 卸载时释放锁是尽力而为的操作,失败(网络抖动等)不需要用户感知,也不能变成
