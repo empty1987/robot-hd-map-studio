@@ -175,6 +175,10 @@ public class ValidationService {
         } catch (MapWorkerCallException e) {
             // worker 4xx/5xx/超时 → FAILED(约束 6)
             return finalizeAsFailed(runId, "map-worker 调用失败: " + e.getMessage());
+        } catch (Exception e) {
+            // worker 返回 2xx 但响应体反序列化失败(RestClientException)等未预见异常
+            // 若不捕获会逃逸,run 永久卡 RUNNING —— 约束 6 要求一律 FAILED
+            return finalizeAsFailed(runId, "map-worker 响应处理失败: " + e.getMessage());
         }
 
         // worker 正常返回:有 BLOCKING → BLOCKED,否则 PASSED
