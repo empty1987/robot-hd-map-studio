@@ -1,11 +1,20 @@
 """map-worker FastAPI 入口。
 
 模式沿用 asset-worker(M0-3):无状态、不连数据库、内部端点无鉴权(约束 9)。
-POST /internal/validate 在任务 7 接真实规则,本任务先返回空 issues 占位。
+快照 JSON 解析失败 → 400;worker 内部异常 → 500(见内部契约"响应(400/500)")。
 """
-from fastapi import FastAPI
+import logging
 
-from app.models import ValidateResponse, ValidationSummaryModel
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from app.config import METERS_PER_DEGREE_LAT  # noqa: F401  (约束 1:反算实现在此模块树)
+from app.models import (
+    ValidateRequest, ValidateResponse, PointCloudMeta,
+)
+from app.validation.runner import run_validation
+
+logger = logging.getLogger("map-worker")
 
 
 def create_app() -> FastAPI:
@@ -13,19 +22,18 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict:
-        # 与 asset-worker /health 形状一致
         return {"status": "UP"}
 
+    @app.exception_handler(ValueError)
+    async def bad_snapshot(_request: Request, exc: ValueError):
+        # 快照 JSON 解析失败(快照是 studio-api 冻结的,解析失败=bug)→ 400
+        logger.warning("快照解析失败: %s", exc)
+        return JSONResponse(status_code=400, content={"code": "BAD_SNAPSHOT", "message": str(exc)})
+
     @app.post("/internal/validate", response_model=ValidateResponse)
-    async def validate() -> ValidateResponse:
-        # 占位:任务 7 接 runner 跑真实规则
-        return ValidateResponse(
-            issues=[],
-            summary=ValidationSummaryModel(
-                blocking_count=0, warning_count=0,
-                by_layer={"INPUT": 0, "GEO": 0, "TOPO": 0, "BIZ": 0},
-            ),
-        )
+    async def validate(req: ValidateRequest) -> ValidateResponse:
+        # worker 内部未捕获异常由 FastAPI 默认 → 500
+        return run_validation(req.snapshot_content, req.point_cloud_meta)
 
     return app
 
