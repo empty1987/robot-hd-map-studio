@@ -21,6 +21,8 @@ services/studio-api/target/generated-sources/
 # Docker / 本地数据卷
 infra/compose/.env
 infra/compose/volumes/
+# 本地端口冲突临时覆盖(本机环境相关,不进版本库)
+infra/compose/docker-compose.override.yml
 
 # IDE
 .idea/
@@ -46,3 +48,4 @@ apps/*/playwright-report/
 apps/*/blob-report/
 apps/*/playwright/.cache/
 .gstack/
+
