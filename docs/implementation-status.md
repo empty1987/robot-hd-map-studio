@@ -25,7 +25,8 @@
 | M2-1 | 契约扩展 + V4 迁移 + ValidationModule 骨架 | ✅ 完成(6 任务 SDD,120 tests,终审 WITH FIXES→修复后 scoped re-review APPROVED,已合并至 master) |
 | M2-2 | map-worker(INPUT/GEO 规则 + /internal/validate)+ studio-api 校验闭环(三终态推进) | ✅ 完成(11 任务 SDD,studio-api 128/128 + map-worker 48/48,终审 1 HIGH 已修 APPROVED,已合并至 master) |
 | M2-3 | TOPO-2xx + BIZ-3xx 校验规则(map-worker)+ M2-2 遗留 3 MEDIUM 清理 | ✅ 完成(8 任务 SDD,studio-api 132/132 + map-worker 81/81,退出条件三类问题阻断+锚点定位已验证;待整分支评审后合并 master) |
-| M2 | 质量与 Lanelet2 闭环 | 🔄 进行中(M2-1/M2-2/M2-3 完成;M2-4 前端 validation-panel、M2-5 Lanelet2 构建未启动) |
+| M2-4 | 前端 validation-panel + 问题三维定位 + 修复—复检闭环 | ✅ 完成(7 任务 SDD,studio-web 276/276 + e2e 真实后端闭环 PASS;全分支广审 APPROVE_WITH_MINOR,1 MEDIUM 网络错误反馈已修;待合并 master) |
+| M2 | 质量与 Lanelet2 闭环 | 🔄 进行中(M2-1/M2-2/M2-3/M2-4 完成;M2-5 Lanelet2 拓扑缝合+.osm、M2-6 PackageModule+哈希链未启动) |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
 ## M0-1:Workspace / Contracts / Compose 骨架
@@ -776,6 +777,60 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `geometry.py` 的 `channel_endpoints`/`segment_intersects_zone` 等工具可被 M2-5 缝合逻辑复用,不重写。
 - 锚点坐标:`Issue.anchor` 是 `tuple[float,float,float]`(XY 投影坐标),经 runner `_to_model` → `IssueAnchor{x,y,z}` → studio-api `ValidationIssueEntity.anchorX/Y/Z` 三列 → GET /issues 响应嵌套 `{x,y,z}`。三维坐标全程不丢精度。
 - `POINT_MIN_VERTICES=1` 硬编码(不进 `os.environ.get`):Point 几何恒 1 顶点是定义性常量,非可调阈值。若后续需配置统一走 config 模式再改。
+
+## M2-4:前端 validation-panel + 问题三维定位 + 修复—复检闭环
+
+**范围**:实现前端 `validation-panel` 模块,打通"提交校验 → 列出问题 → 点击定位 → 修复 → 复检"完整反馈回路。这是 M2 退出条件(spec 第 358 行"点击问题相机飞到锚点;修复—复检闭环的真实 e2e")的前端落地。后端校验闭环(M2-2/M2-3)已就绪,本片纯前端新增。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-24-m2-4-validation-panel-design.md](superpowers/specs/2026-08-24-m2-4-validation-panel-design.md) / [docs/superpowers/plans/2026-08-24-m2-4-validation-panel.md](superpowers/plans/2026-08-24-m2-4-validation-panel.md)。
+
+**提交范围**:`b851d9e..8109bbf`(8 次提交:7 任务 + 1 全分支审查 MEDIUM 修复,7 任务 SDD)
+**分支**:`feat/m2-4-validation-panel`(从 master `b851d9e` 计划基线切出,未合并)
+
+### 产出物
+
+- **validationApi 纯函数封装(Task 1, `af4456d`)**:`api-client/validationApi.ts` 三个函数 `triggerValidation`/`getValidationRun`/`listValidationIssues`,照 revisionApi 范式(纯函数接 ApiClient,返回 contracts 类型)。3 单测。
+- **相机桥接(Task 2, `ba22460`)**:`scene-renderer/useCameraCommandStore.ts`(Zustand store:`{focusTarget, focusOn, clear}`)+ `cameraControls.ts` 新增 `computeAnchorFocusView(anchor)`(单点取景,复用 computeTrajectoryFocusView)。4+3 单测。解耦 validation-panel 与 SceneCanvas 两个兄弟组件(仿 toolStore 范式)。
+- **SceneCanvas 订阅桥接(Task 3, `1762e33`)**:SceneCanvas 新增 `applyViewRef`(主 useEffect 内赋值、cleanup 清空)+ 独立 useEffect 订阅 `cameraCommandStore.focusTarget`(变化时 applyView + selectFeature(featureId 非空才调) + clear)。无单测(jsdom 无 WebGL,靠 e2e 覆盖,符合既有约定)。
+- **TanStack Query hooks(Task 4, `fa9faed`)**:`useTriggerValidation`(useMutation 包装 triggerValidation)+ `useValidationIssues`(useQuery,enabled by runId)。4 单测。后端校验同步返回终态,不需轮询——一次 useMutation 即得结果。
+- **IssueRow + ValidationPanel(Task 5, `1c5698b`)**:`IssueRow.tsx`(单条问题行,点击 focusOn)+ `ValidationPanel.tsx`(右侧浮动面板:状态徽章+阻塞/警告计数+问题列表+提交/复检按钮+三终态渲染)。6 单测。
+- **App 挂载 + 收口修复(Task 6, `7dc4d2d`)**:App.tsx 挂载 `<ValidationPanel>`(manifest? 分支内 SceneCanvas 与 FeatureInspectorPanel 之间)+ ValidationPanel 收口:问题列表 severity 排序(spec 第 120 行)、FAILED 按钮文案"重试"(spec 第 118 行)、featureId null 点击测试(spec 第 129 行)。净增 2 用例(273→275)。
+- **e2e 退出门槛(Task 7, `947448c`)**:`e2e/validation-flow.spec.ts` 真实后端闭环:注入通道断连(TOPO-201)→ 校验 BLOCKED → 列表显示 TOPO-201 → 点击 → 相机飞锚点(调试钩子 `window.__cameraFocusTarget` 断言)→ 删除修复 → 复检 PASSED。SceneCanvas +3 行调试钩子。实现者校准了夹具坐标系(加 DOCK 满足 BIZ-301 门禁)并正确利用 Task 3 的 selectFeature 联动(点击问题自动选中对象弹表单,删除步骤跳过手动"选择")。e2e 1 passed 26.2s。
+- **全分支审查 MEDIUM 修复(`8109bbf`)**:广审发现 mutation/query 网络错误(`trigger.isError`/`issuesQuery.isError`)无 UI 反馈(per-task 评审结构性盲区)。补 2 处 alert,复用既有 `describeApiError`(ApiClientError→中文提示)范式。+1 单测(276)。
+
+### 测试结果
+
+- `npm test`(vitest)→ **276 tests,0 failures**(M1 的既有用例 + M2-4 新增 validationApi 3 + cameraControls 3 + useCameraCommandStore 4 + hooks 4 + ValidationPanel 8)
+- `npm run typecheck` → 通过
+- `npx playwright test -- e2e/validation-flow.spec.ts` → **1 passed**(26.2s,真实后端 studio-api+map-worker+MinIO+asset-worker 闭环)
+
+### M2-4 退出条件核对(spec 第 358 行)
+
+| 退出条件 | 验证 | 状态 |
+|---|---|---|
+| 点击问题相机飞到锚点 | e2e:点击 TOPO-201 → `window.__cameraFocusTarget` 被写入(applyView 之后) | ✅ |
+| 修复—复检闭环的真实 e2e | e2e:删除违规通道 → 点"复检" → 断言"通过"(PASSED) | ✅ |
+
+### 核心不变量保持
+
+1. **validation-panel 只读不改判定(CLAUDE.md 模块边界)**:只展示问题、定位跳转、发起复检请求,不本地修改通过/失败结论(终态由后端 map-worker 产出)。
+2. **token 不入持久存储**:ApiClient 在 hook 内 transient 构造(`new ApiClient({token})`),与 useManifest 范式一致。
+3. **相机桥解耦(D2)**:validation-panel 与 SceneCanvas 经 `useCameraCommandStore` 单向通信(IssueRow 生产命令、SceneCanvas 消费),不穿 App 透传。
+4. **瞬切无新动画(D3)**:复用既有 applyView,无 RAF 插值循环。
+5. **不做持久 3D 问题标记(D4)**:SceneCanvas 只消费相机命令,不读 issues 数据(YAGNI)。
+6. **featureId null 时只飞 anchor(D5)**:`issue.featureId ?? null` 兜底,selectFeature 仅 featureId 非空调。
+
+### Deferred 项(全分支审查裁定,不阻塞 M2-4)
+
+1. **IssueRow 键盘不可达(Task 5 评审 LOW)**:`<li>` 挂 onClick 无 role/tabIndex/onKeyDown。退出门槛未强制键盘可达性,留待后续可访问性收口。非阻塞。
+2. **相机断言仅 truthy 未验坐标(Task 7 评审 MEDIUM)**:e2e 用 `window.__cameraFocusTarget` truthy 断言,未验证坐标值。spec 第 138 行本身是"或场景相机状态"弱断言;几何正确性由 `computeAnchorFocusView` 单测分层保证。非阻塞。
+3. **生产环境遗留 `window.__cameraFocusTarget` 调试钩子(全分支审查 LOW)**:与既有 `window.__zoomDebug` 同模式,建议后续统一 `window.__hdmapDebug` 命名空间收口,不在本分支强制。
+
+### 交接契约(M2-5/M2-6 固定接口)
+
+- `useCameraCommandStore` 的"外部命令 → applyView"桥接模式可被 M2-5/M2-6 复用(如构建错误定位)。
+- `ValidationPanel` 的 `currentRunId` 在 M2-6 构建 UI 中复用(构建要求 PASSED run)。
+- `validationApi.ts` 三函数是前端访问校验数据的唯一入口;M2-6 PackageModule 若需前端展示构建状态,照此范式扩展 `packageApi.ts`。
 
 ## 启动方式
 
