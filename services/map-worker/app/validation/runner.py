@@ -10,6 +10,8 @@ from app.models import (
 )
 from app.validation.rules_input import run_input_rules
 from app.validation.rules_geometry import run_geometry_rules
+from app.validation.rules_topology import run_topology_rules
+from app.validation.rules_business import run_business_rules
 from app.validation.result import ValidationSummary, Issue
 
 
@@ -41,6 +43,8 @@ def run_validation(snapshot_content: str, point_cloud_meta: PointCloudMeta) -> V
     issues: list[Issue] = []
     issues += run_input_rules(source, _bbox_center(point_cloud_meta))
     issues += run_geometry_rules(features, bbox)
+    issues += run_topology_rules(features)                          # M2-3 新增:TOPO-2xx
+    issues += run_business_rules(features, _bbox_center(point_cloud_meta))  # M2-3 新增:BIZ-3xx
 
     s = ValidationSummary.from_issues(issues)
     return ValidateResponse(

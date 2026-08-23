@@ -9,6 +9,7 @@ GEO-106 CHANNEL 总长度 ≥ 阈值(默认 1.0m):BLOCKING
 """
 from app.config import (
     CHANNEL_FACILITY_MIN_VERTICES, ZONE_MIN_VERTICES, CHANNEL_MIN_LENGTH_M,
+    POINT_MIN_VERTICES,
 )
 from app.features import ParsedFeature
 from app.geometry import (
@@ -26,8 +27,14 @@ def run_geometry_rules(features: list[ParsedFeature], bbox: dict) -> list[Issue]
         pts = points_of(f)
         ft = f.feature_type
 
-        # GEO-101: 顶点数(ZONE 阈值 3,其余 2)
-        min_v = ZONE_MIN_VERTICES if ft == "ZONE" else CHANNEL_FACILITY_MIN_VERTICES
+        # GEO-101: 顶点数阈值按几何类型(ZONE 3 / LineString 2 / Point 1)
+        gt = f.geometry_type
+        if gt == "Polygon":
+            min_v = ZONE_MIN_VERTICES
+        elif gt == "Point":
+            min_v = POINT_MIN_VERTICES
+        else:
+            min_v = CHANNEL_FACILITY_MIN_VERTICES
         if len(pts) < min_v:
             # 顶点不足时 shapely 无法构造几何体(LineString 需 ≥2 点,
             # Polygon 线环需 ≥4 点),手算可用点的均值作为锚点

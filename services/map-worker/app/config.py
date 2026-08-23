@@ -7,6 +7,7 @@ ENDPOINT_TOLERANCE_M = float(os.environ.get("MAP_WORKER_ENDPOINT_TOLERANCE_M", "
 # 几何规则阈值
 CHANNEL_FACILITY_MIN_VERTICES = int(os.environ.get("MAP_WORKER_MIN_VERTICES_CF", "2"))
 ZONE_MIN_VERTICES = int(os.environ.get("MAP_WORKER_MIN_VERTICES_ZONE", "3"))
+POINT_MIN_VERTICES = 1  # Point 几何(DOCK/WAYPOINT)只需 1 个顶点,硬编码无配置必要
 CHANNEL_MIN_LENGTH_M = float(os.environ.get("MAP_WORKER_MIN_CHANNEL_LENGTH", "1.0"))
 
 # TOPO-203/204:任务点/停靠点到最近通道的最大距离(规格默认 3.0m)

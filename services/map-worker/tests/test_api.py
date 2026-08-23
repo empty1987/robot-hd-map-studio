@@ -21,9 +21,13 @@ def test_validate_clean():
         "source": {"pointCloudAssetId": "a", "pointCloudSha256": "abc",
                     "srid": 4547, "origin": {"x": 0, "y": 0, "z": 0}},
         "features": [{
-            "id": "f1", "featureType": "CHANNEL",
+            "id": "c1", "featureType": "CHANNEL",
             "geometry": {"type": "LineString", "coordinates": [[0, 0, 0], [10, 0, 0]]},
-            "properties": {},
+            "properties": {"speedLimitKph": 10},
+        }, {
+            "id": "d1", "featureType": "DOCK",
+            "geometry": {"type": "Point", "coordinates": [5, 1, 0]},
+            "properties": {"isLocalizationAnchor": True},
         }], "relations": [],
     }, sort_keys=True)
     body = {"snapshotId": "s", "snapshotContent": snap,

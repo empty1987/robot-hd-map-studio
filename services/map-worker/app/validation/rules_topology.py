@@ -37,7 +37,11 @@ def _topo_201_endpoint_connectivity(channels: list[ParsedFeature]) -> list[Issue
     """每个端点检查容差内是否有其他通道的端点配对,孤立端点报 TOPO-201。
 
     锚点取该孤立端点与最近其他端点的中点(若存在),否则取端点本身。
+    单条通道时无"其他通道"可连通,端点孤立判定无意义,直接返回(避免误报)。
     """
+    # 单条通道:没有可连通的其他通道,端点不可能"孤立",跳过
+    if len(channels) < 2:
+        return []
     # 收集所有端点:(feature_id, which_end, coords)
     endpoints = []
     for ch in channels:
@@ -70,7 +74,13 @@ def _topo_201_endpoint_connectivity(channels: list[ParsedFeature]) -> list[Issue
 
 
 def _topo_202_isolated_channels(channels: list[ParsedFeature]) -> list[Issue]:
-    """不与任何其他通道端点相连的通道报 TOPO-202。锚点取通道几何中心。"""
+    """不与任何其他通道端点相连的通道报 TOPO-202。锚点取通道几何中心。
+
+    单条通道构成完整(规模为 1)的网络,无"其他通道"可孤立,直接返回(避免误报)。
+    """
+    # 单条通道:本身就是整个通道网络,不存在孤立,跳过
+    if len(channels) < 2:
+        return []
     issues = []
     for ch in channels:
         if len(ch.coordinates) < 2:

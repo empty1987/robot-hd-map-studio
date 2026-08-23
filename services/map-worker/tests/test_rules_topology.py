@@ -48,9 +48,11 @@ def test_topo_201_anchor_is_endpoint_midpoint():
 
 
 def test_topo_202_isolated_channel_reported():
-    # 单条孤立通道,两端点都无邻居 → TOPO-202(孤立通道)
+    # 两条相距很远的通道,互不相连 → 各自孤立,TOPO-202(孤立通道)
+    # 注:单条通道构成规模为 1 的完整网络,不算孤立,故用两条断开通道验证
     a = _channel("c1", [[0, 0, 0], [5, 0, 0]])
-    issues = run_topology_rules([a])
+    b = _channel("c2", [[100, 0, 0], [110, 0, 0]])  # 距 c1 端点 95m,远超容差
+    issues = run_topology_rules([a, b])
     assert any(i.code == "TOPO-202" and i.severity == Severity.BLOCKING for i in issues)
 
 
@@ -58,6 +60,14 @@ def test_topo_202_connected_channel_no_issue():
     a = _channel("c1", [[0, 0, 0], [5, 0, 0]])
     b = _channel("c2", [[5, 0, 0], [10, 0, 0]])  # 端点重合
     assert not any(i.code == "TOPO-202" for i in run_topology_rules([a, b]))
+
+
+def test_topo_201_202_single_channel_not_isolated():
+    # 单条通道构成规模为 1 的完整网络,端点/通道均不判孤立(避免误报)
+    a = _channel("c1", [[0, 0, 0], [5, 0, 0]])
+    issues = run_topology_rules([a])
+    assert not any(i.code == "TOPO-201" for i in issues)
+    assert not any(i.code == "TOPO-202" for i in issues)
 
 
 def test_topo_203_waypoint_near_channel_no_issue():
