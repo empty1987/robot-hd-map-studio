@@ -55,6 +55,9 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: ${MINIO_BUCKET}
+      # map-worker 内部端点(studio-api 调用)
+      MAP_WORKER_URL: ${MAP_WORKER_URL:-http://map-worker:4001}
+      MAP_WORKER_TIMEOUT_MS: ${MAP_WORKER_TIMEOUT_MS:-30000}
     ports:
       - "8080:8080"
     depends_on:
@@ -88,6 +91,24 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:4000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  map-worker:
+    build:
+      context: ../..
+      dockerfile: services/map-worker/Dockerfile
+    environment:
+      - PORT=4001
+      # 端点容差等阈值走默认值,需要覆盖时在此加 env
+    ports:
+      - "4001:4001"
+    depends_on:
+      studio-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4001/health"]
       interval: 5s
       timeout: 5s
       retries: 10

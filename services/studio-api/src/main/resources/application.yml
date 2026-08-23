@@ -43,3 +43,8 @@ minio:
   secret-key: ${MINIO_ROOT_PASSWORD:hdmap_minio_dev_password}
   bucket: ${MINIO_BUCKET:hdmap-point-cloud}
   presigned-url-ttl-minutes: 15
+
+map-worker:
+  # 内部校验端点(M2-2):studio-api 调用 map-worker 跑几何/拓扑/业务规则
+  base-url: ${MAP_WORKER_URL:http://localhost:4001}
+  timeout-ms: ${MAP_WORKER_TIMEOUT_MS:30000}
