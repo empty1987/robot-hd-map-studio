@@ -76,13 +76,25 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
     }, LOCK_CONFLICT_RETRY_INTERVAL_MS);
   }
 
-  async function retryAcquireLock() {
-    const myGeneration = generation;
-    if (!client || !currentSessionId || get().lockState !== "conflict") {
-      return;
-    }
-    const activeClient = client;
-    const activeSessionId = currentSessionId;
+  /**
+   * initialize() 与 retryAcquireLock() 共用的"取锁 → 世代校验 → 写锁状态 → 启动心跳 →
+   * 加载对象 → 世代校验 → 写对象状态"序列,连同取锁失败时 ApiClientError 分支的统一处理
+   * (写 withLockUnavailable + 安排冲突重试)一并收敛到这里,避免两处逐字重复。
+   *
+   * 两个调用方对"非 ApiClientError 的未知异常"处理方式不同(initialize() 需要继续向上
+   * 抛出给调用者;retryAcquireLock() 需要当成瞬时错误安排下一轮重试而不是让轮询停止)——
+   * 这是它们唯一的行为差异,因此该分支不在这里处理,直接 rethrow,由各自的 catch 决定
+   * 接下来做什么。
+   *
+   * 世代守卫语义与改造前逐点保持一致:每次 await 之后先检查 `generation === myGeneration`,
+   * 不相等就直接放弃(不写 state、不重新武装定时器)——两处调用方在世代过期时都是"什么也
+   * 不做",所以这里放弃时直接 return,不需要额外的哨兵值。
+   */
+  async function acquireLockAndLoadFeatures(
+    activeClient: ApiClient,
+    activeSessionId: string,
+    myGeneration: number,
+  ): Promise<void> {
     try {
       const lockResponse = await acquireOrRenewLock(activeClient, activeSessionId);
       if (generation !== myGeneration) {
@@ -102,6 +114,23 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       if (error instanceof ApiClientError) {
         set(withLockUnavailable(get(), describeApiError(error)));
         scheduleConflictRetry();
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async function retryAcquireLock() {
+    const myGeneration = generation;
+    if (!client || !currentSessionId || get().lockState !== "conflict") {
+      return;
+    }
+    const activeClient = client;
+    const activeSessionId = currentSessionId;
+    try {
+      await acquireLockAndLoadFeatures(activeClient, activeSessionId, myGeneration);
+    } catch {
+      if (generation !== myGeneration) {
         return;
       }
       // 非 ApiClientError 的未知异常:和 renewLock() 的瞬时错误处理一致,按原间隔重试
@@ -297,29 +326,7 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       networkErrorAttempt = 0;
       set(withAcquiring(get()));
 
-      try {
-        const lockResponse = await acquireOrRenewLock(client, sessionId);
-        if (generation !== myGeneration) {
-          return;
-        }
-        set(withLockAcquired(get(), lockResponse));
-        scheduleHeartbeat();
-        const features = await listFeatures(client, lockResponse.revisionId);
-        if (generation !== myGeneration) {
-          return;
-        }
-        set(withFeaturesLoaded(get(), features));
-      } catch (error) {
-        if (generation !== myGeneration) {
-          return;
-        }
-        if (error instanceof ApiClientError) {
-          set(withLockUnavailable(get(), describeApiError(error)));
-          scheduleConflictRetry();
-          return;
-        }
-        throw error;
-      }
+      await acquireLockAndLoadFeatures(client, sessionId, myGeneration);
     },
 
     teardown() {
