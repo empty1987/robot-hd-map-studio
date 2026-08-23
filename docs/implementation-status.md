@@ -22,6 +22,7 @@
 | **M1** | **单人直接 3D 编辑:编辑锁、幂等操作、五类对象工具、自动保存、ETag 冲突、锁冲突/断网健壮性** | **✅ 完成(M1 退出条件已验证,已合并至 master)** |
 | M1-3 子阶段 C(第一片:锁冲突/断网健壮性) | 锁冲突自动轮询重试、断网恢复 online 事件立即重试、真实双窗口/断网 e2e 验证 | ✅ 完成(6 个提交 SDD,后端/契约零改动,256 Vitest + 2 个真实双窗口/断网 e2e 通过;整分支评审 APPROVED,已合并至 master) |
 | M1-3 子阶段 B(关系连接)、子阶段 C 后续、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
+| M2-1 | 契约扩展 + V4 迁移 + ValidationModule 骨架 | ✅ 完成(6 任务 SDD,119 tests,待整分支终审+合并) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -583,6 +584,52 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `conflictRetryScheduler`/`scheduleConflictRetry`/`handleOnline` 建立的"后台自动恢复 + 世代计数器保护"模式,是后续任何需要"暂时失败、条件满足后自动恢复"场景的固定参照实现,不要重新发明一套定时器管理方式。
 - `LOCK_CONFLICT_RETRY_INTERVAL_MS = 5000`(`scheduler.ts`)与 `LOCK_HEARTBEAT_INTERVAL_MS = 15000` 同量级;`LOCK_TTL = 45s`(`RevisionService.java:47`)是关闭标签页后锁的过期窗口。
 - 后端锁以 JWT 主体(`authentication.getName()`)为键,不同浏览器窗口需要不同令牌才能真正冲突——双窗口测试用 `viewerTokenA`/`viewerTokenB`(不同 JWT 主体)。
+
+## M2-1:契约扩展 + V4 迁移 + ValidationModule 骨架
+
+**范围**:质量与 Lanelet2 闭环(M2)的后端地基。建立"冻结草稿快照 → 创建 ValidationRun → 查询结果"链路骨架。本片**不实现校验规则、不调 map-worker**,`ValidationRun` 创建后停在 `RUNNING`,交由 M2-2 接入 Worker 后填充 `PASSED`/`BLOCKED`/`FAILED` 与 `ValidationIssue`。前端的 `validation-panel` 模块本片不涉及。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md](superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md) / [docs/superpowers/plans/2026-08-23-m2-1-validation-module.md](superpowers/plans/2026-08-23-m2-1-validation-module.md)。
+
+**提交范围**: `c0be027..cd70445`(5 次提交,6 任务 SDD)
+**分支**: `m2-1-validation-module`(从 master `c0be027` 切出,合并前状态)
+
+### 产出物
+
+- **契约扩展(Task 1, `b09b244`)**:`packages/contracts/openapi/studio-api.yaml` 新增 4 个 schema(`ValidationSummary`/`ValidationRun`/`ValidationIssueAnchor`/`ValidationIssue`)、4 个错误码(`VALIDATION_RUN_NOT_FOUND`/`VALIDATION_NOT_PASSED`/`BUILD_FAILED`/`SNAPSHOT_NOT_FOUND`,插入在 `VALIDATION_ERROR` 与 `INTERNAL_ERROR` 之间)、3 个端点(`POST /map-sessions/{sessionId}/revision/validate`、`GET /validation-runs/{runId}`、`GET /validation-runs/{runId}/issues`,均带 security 块);新增 `validation.typecheck.ts` 断言关键类型;`GeneratedContractsSmokeTest` 补 4 个模式存在性断言。范围外捆绑修复(base `c0be027` 的 bootstrap 本就坏的):`pointcloud`/`session.typecheck.ts` 补 `pointCount:1024`,`eslint.config.mjs` ignores 加 `.claude/**`(各 1 行,经评审核实必要)。
+- **V4 迁移(Task 2, `9c0c101`)**:`V4__validation_module.sql`(66 行,3 张表 `revision_snapshot`/`validation_run`/`validation_issue`,含逐字保留的中文设计原理注释;`revision_snapshot` 只增不建 UPDATE 路径;不建 `map_package` 表——推迟到 M2-6,用 `.doesNotContain("map_package")` 断言加固)。`FlywayMigrationTest` 新增 `v4CreatesValidationTables` 用例(内联 information_schema 查询 + `.doesNotContain("map_package")` 防御)。
+- **规范化序列化(Task 3, `ab1ca6a`)**:`SnapshotSerializer.java`(纯函数工具,无 Spring 依赖)——草稿快照的规范化 JSON 序列化 + sha256 哈希。"双保险":ObjectMapper `copy()` + `ORDER_MAP_ENTRIES_BY_KEYS` 开启 + 显式 `sortKeysDeep` 递归(Map→TreeMap,List 不排序保留几何顶点顺序);features/relations 按 `id.toString()` 排序;origin 的 BigDecimal 坐标经 `canonicalDecimal()`(`stripTrailingZeros().toPlainString()`)规范化,消除 `1.0` vs `1.00` 标度差异、避免科学计数法。`SnapshotSerializerTest` 8 个用例覆盖确定性/顺序无关性/标度无关性/null 安全/哈希格式。
+- **实体与仓库层(Task 4, `4fa0592`)**:6 个文件(258 行)映射 V4 三表到 Spring Data JDBC。三个实体(`RevisionSnapshotEntity`/`ValidationRunEntity`/`ValidationIssueEntity`)均遵守 `Persistable<UUID>` 双构造器模式(无参构造器 `isNew=true` 走 INSERT;`@PersistenceCreator` 全参构造器 `isNew=false` 走读回),与 M1-2 `SemanticFeatureEntity` 逐字节一致。`anchorX/Y/Z=double` 匹配 `DOUBLE PRECISION NOT NULL`,`featureId` 可空 UUID 匹配列定义。派生查询 `findByRevisionIdOrderByStartedAtDesc`/`findByValidationRunId` 解析为匹配 V4 索引的 SQL。启动日志确认 "Found 10 JDBC repository interfaces"(原 7 + 新 3)。
+- **ValidationService + Controller(Task 5, `cd70445`)**:`ValidationService.startValidation` 在单个 `@Transactional` 内完成:校验会话/草稿/资产 → `SnapshotSerializer.serialize` → `sha256` → 落库不可变 `RevisionSnapshotEntity` → 创建 `RUNNING` 状态 `ValidationRunEntity`(`RULE_SET_VERSION = "2026.1"` 常量)。另含 `getValidationRunOrThrow`、`listIssues` 只读方法。`ValidationController` 三个端点(POST=`MAP_EDITOR`,两个 GET=四读角色)。`RevisionService` 新增 `getRevisionEntityBySessionOrThrow`(复用已注入的 repository),`AssetService` 新增 `getAssetOrThrow`(组合既有 `findByIdOrThrow`+`toApiModel`)。`ValidationApiIntegrationTest` 7 个用例(快照冻结/幂等哈希/查询/空问题列表/404/权限边界/无 token 拒绝)。
+- **文档收尾(Task 6)**:本节即 Task 6 产出。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → **119 tests,0 failures,0 errors**(M1 102 + SnapshotSerializer 8 + Validation 集成测试 7 + Task1 冒烟增量 + 既有)
+- `pnpm run bootstrap` → 退出码 0(install/generate/typecheck/lint 四段全过)
+- CORS 复核:`CorsConfig.java` 已含 `allowedMethods=[GET,POST,DELETE]` + `allowedHeaders` 含 `X-Lock-Token`(M1-3A 已扩展),新端点仅用 GET/POST、无新自定义头,**无需改动**
+
+### 核心不变量保持
+
+1. **哈希链可追溯**:`PointCloudAsset.sha256 → revisionSnapshotHash`(本片建立)→ lanelet2Sha256(M2-6)→ 包清单。`SnapshotSerializer` 确定性是基础——同内容多次冻结产出逐字节相同的 `revisionSnapshotHash`(`identicalDraftContentProducesIdenticalSnapshotHash` 锁定)。
+2. **快照不可变**:`revision_snapshot` 只增不建 UPDATE 路径;构建(M2-6)将复用同一份快照,保证验证的内容 == 构建的内容。
+3. **两种失败语义**:`ValidationRun.status=FAILED`(系统故障,Worker 崩溃/超时)vs `BLOCKED`(业务结论,存在阻塞问题)。本片仅定义枚举,run 停在 RUNNING。
+4. **服务单入口**:ValidationService 仅通过 `SessionService`/`RevisionService`/`AssetService`/`FeatureService` 访问数据,未直连 `MapRevisionRepository`/`PointCloudAssetRepository`。
+
+### Deferred 项(任务级评审搁置的 Minor,留待整分支终审统一处理)
+
+1. `SnapshotSerializer.sortKeysDeep` 是冗余死代码(Jackson `ORDER_MAP_ENTRIES_BY_KEYS` 本就递归排序所有 Map)。无害且正确,作为纵深防御可保留,但其注释("只靠 ORDER_MAP_ENTRIES_BY_KEYS 不够")技术上不准确,需修正为"纵深防御,以防配置被移除"。
+2. `SnapshotSerializer.sortKeysDeep` 上的 `@SuppressWarnings("unchecked")` 不必要(方法体无非受检转换),无害可移除。
+3. 确定性依赖"properties 不含 BigDecimal"这一外部事实,未在序列化器内强制。当前属实(`FeatureService.readJson` 用 Spring Boot 默认 ObjectMapper,未启用 `USE_BIG_DECIMAL_FOR_FLOATS`,数值反序列化为 Double/Integer),但若未来配置变更启用 BigDecimal 浮点反序列化,properties 中的 BigDecimal 会绕过 `canonicalDecimal` 静默破坏哈希链。防御性修复:在 `sortKeysDeep` 叶子节点对 BigDecimal 走 `stripTrailingZeros().toPlainString()`。
+
+### 交接契约(M2-2 固定接口)
+
+- `ValidationService.startValidation` 是冻结草稿快照、创建 `ValidationRun` 的唯一入口;M2-2 接入 map-worker 后,Worker 完成校验回写 `status`/`summary`/`finishedAt` + 落库 `ValidationIssue`,不重新发明快照冻结逻辑。
+- `SnapshotSerializer.serialize(features, relations, SnapshotContext)` + `sha256(canonicalJson)` 是哈希链的唯一计算方式;M2-6 构建 Lanelet2 时若需对同一快照再次取哈希,必须复用此序列化器,不得另写一份 JSON 规范化。
+- `revision_snapshot.snapshot_hash` 上无 UNIQUE 约束(设计允许同内容多次校验,跨测试/跨次校验积累快照是预期行为);M2-2 若要查"该草稿最近一次校验",用 `ValidationRunRepository.findByRevisionIdOrderByStartedAtDesc`。
+- `RULE_SET_VERSION = "2026.1"` 定义在 `ValidationService`;M2-2 规则集演进时同步更新此常量与 `ValidationSummary.ruleSetVersion`。
+- `map_package` 表本片未建(M2-6 才建),`FlywayMigrationTest` 用 `.doesNotContain("map_package")` 守住这一边界——若未来迁移误提前建表,本片测试即失败。
+- CORS 无需扩展:新端点仅 GET/POST,无新自定义头。
 
 ## 启动方式
 
