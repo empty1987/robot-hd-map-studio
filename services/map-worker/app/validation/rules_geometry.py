@@ -1,6 +1,6 @@
 """GEO-1xx 三维几何规则(规格第 153-162 行)。
 
-GEO-101 顶点数达标(CHANNEL/FACILITY≥2,ZONE≥3):BLOCKING
+GEO-101 顶点数达标(按几何类型:LineString≥2,ZONE/Polygon≥3,Point≥1):BLOCKING
 GEO-102 相邻顶点不重复(零长度线段):BLOCKING
 GEO-103 ZONE 多边形不自交:BLOCKING
 GEO-104 ZONE 闭合:BLOCKING
