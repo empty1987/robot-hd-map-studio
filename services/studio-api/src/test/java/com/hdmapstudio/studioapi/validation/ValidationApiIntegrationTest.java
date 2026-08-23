@@ -200,10 +200,10 @@ class ValidationApiIntegrationTest {
         String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
         prepareManifestUri(sessionId, editorToken);
 
-        // 覆盖默认桩:worker 返回 1 个 BLOCKING issue(几何自交,锚点在 bbox 内)
+        // 覆盖默认桩:worker 返回 1 个 BLOCKING issue(几何自交,锚点=几何质心 0.25,0.5,0.0)
         var blocking = new MapWorkerResponse.Issue(
                 "GEO-101", "BLOCKING", "线段自交", null,
-                new MapWorkerResponse.Anchor(0.0, 0.0, 0.0));
+                new MapWorkerResponse.Anchor(0.25, 0.5, 0.0));
         when(mapWorkerClient.validate(any())).thenReturn(new MapWorkerResponse(
                 List.of(blocking),
                 new MapWorkerResponse.Summary(1, 0, Map.of("WAYPOINT", 1))));
@@ -222,7 +222,10 @@ class ValidationApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].code").value("GEO-101"))
-                .andExpect(jsonPath("$[0].severity").value("BLOCKING"));
+                .andExpect(jsonPath("$[0].severity").value("BLOCKING"))
+                .andExpect(jsonPath("$[0].featureId").doesNotExist())  // featureId 为 null,JSON 序列化时不出现
+                .andExpect(jsonPath("$[0].anchor.x").value(0.25))      // 坐标错误类锚点定位(退出条件三类齐全)
+                .andExpect(jsonPath("$[0].anchor.y").value(0.5));
     }
 
     @Test
@@ -265,7 +268,7 @@ class ValidationApiIntegrationTest {
 
     @Test
     void noGoZoneConflictBlockedAndAnchored() throws Exception {
-        // 退出条件:禁行冲突(BIZ-304)被阻断并精确定位(锚点=相交段中点 0,0,0)
+        // 退出条件:禁行冲突(BIZ-304)被阻断并精确定位(锚点=相交段中点 1.5,2.5,0.0,非零值具判别力)
         String sessionId = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
         String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
         prepareManifestUri(sessionId, editorToken);
@@ -274,7 +277,7 @@ class ValidationApiIntegrationTest {
         var bizIssue = new MapWorkerResponse.Issue(
                 "BIZ-304", "BLOCKING", "通道穿过禁行区",
                 UUID.fromString("22222222-2222-2222-2222-222222222222"),
-                new MapWorkerResponse.Anchor(0.0, 0.0, 0.0));
+                new MapWorkerResponse.Anchor(1.5, 2.5, 0.0));
         when(mapWorkerClient.validate(any())).thenReturn(new MapWorkerResponse(
                 List.of(bizIssue),
                 new MapWorkerResponse.Summary(1, 0, Map.of("BIZ", 1))));
@@ -296,8 +299,8 @@ class ValidationApiIntegrationTest {
                 .andExpect(jsonPath("$[0].code").value("BIZ-304"))
                 .andExpect(jsonPath("$[0].severity").value("BLOCKING"))
                 .andExpect(jsonPath("$[0].featureId").value("22222222-2222-2222-2222-222222222222"))
-                .andExpect(jsonPath("$[0].anchor.x").value(0.0))
-                .andExpect(jsonPath("$[0].anchor.y").value(0.0))
+                .andExpect(jsonPath("$[0].anchor.x").value(1.5))
+                .andExpect(jsonPath("$[0].anchor.y").value(2.5))
                 .andExpect(jsonPath("$[0].anchor.z").value(0.0));
     }
 
