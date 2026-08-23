@@ -24,7 +24,8 @@
 | M1-3 子阶段 B(关系连接)、子阶段 C 后续、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
 | M2-1 | 契约扩展 + V4 迁移 + ValidationModule 骨架 | ✅ 完成(6 任务 SDD,120 tests,终审 WITH FIXES→修复后 scoped re-review APPROVED,已合并至 master) |
 | M2-2 | map-worker(INPUT/GEO 规则 + /internal/validate)+ studio-api 校验闭环(三终态推进) | ✅ 完成(11 任务 SDD,studio-api 128/128 + map-worker 48/48,终审 1 HIGH 已修 APPROVED,已合并至 master) |
-| M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
+| M2-3 | TOPO-2xx + BIZ-3xx 校验规则(map-worker)+ M2-2 遗留 3 MEDIUM 清理 | ✅ 完成(8 任务 SDD,studio-api 132/132 + map-worker 81/81,退出条件三类问题阻断+锚点定位已验证;待整分支评审后合并 master) |
+| M2 | 质量与 Lanelet2 闭环 | 🔄 进行中(M2-1/M2-2/M2-3 完成;M2-4 前端 validation-panel、M2-5 Lanelet2 构建未启动) |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
 ## M0-1:Workspace / Contracts / Compose 骨架
@@ -697,6 +698,84 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `ValidationSummary` 契约无 `message` 字段——FAILED 的 reason 只进日志,不进 summary(约束 6),不要为加 reason 而扩展契约。
 - 三终态判定:`resp.hasBlocking()`(检查 issues 中是否有 `"BLOCKING"` 严重性)→ BLOCKED,否则 PASSED;任何异常 → FAILED。M2-3 加新规则时,严重性仍只能是 `BLOCKING`/`WARNING`,终态判定逻辑不变。
 - map-worker Python 栈:Python 3.11 + FastAPI + pydantic + shapely + pytest,venv 在 `services/map-worker/.venv/`;pydantic 字段 snake_case + `alias_generator=to_camel` 使 JSON 键 camelCase。后续规则模块遵循同一模式。
+
+## M2-3:TOPO-2xx + BIZ-3xx 校验规则 + M2-2 遗留清理
+
+**范围**:在 map-worker 已有的 INPUT/GEO 两层规则之上,追加 TOPO-2xx(拓扑,全部 BLOCKING)与 BIZ-3xx(业务安全,全部 BLOCKING)两层规则,使 M2 退出条件"通道断连、禁行冲突、坐标错误均能被阻断并精确定位"在规则层与 studio-api 边界双层落地。同时清理 M2-2 终审遗留的 3 个 MEDIUM(traceId 透传闭环、featureId 类型对称、TX2 兜底)。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md](superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md)(第 164-188 行 TOPO/BIZ 规则定义)/ [docs/superpowers/plans/2026-08-23-m2-3-topo-biz-rules.md](superpowers/plans/2026-08-23-m2-3-topo-biz-rules.md)。
+
+**提交范围**:`4500abf..40dd8cc`(9 次实现/修复提交 + 1 计划,8 任务 SDD)
+**分支**:`feat/m2-3-topo-biz-rules`(从 master `4500abf` 切出,未合并)
+
+### 产出物
+
+- **M2-2 遗留清理(Task 1, `5f47ac0`)**:
+  - **traceId 透传闭环(MEDIUM M1)**:map-worker `/internal/validate` 端点改为 `async def validate(request: Request, req: ValidateRequest)`,读 `request.headers.get("x-trace-id", "unknown")` 记日志(Java 侧 `MapWorkerClient` 早已发 `X-Trace-Id`,本任务闭环 worker 侧接收)。约束 10 全实现。
+  - **featureId 类型对称(MEDIUM M2,经裁决修订)**:V4 迁移第 59 行 `feature_id` 列是 `UUID` 类型(非计划原假设的"可空字符串")。**裁决保持 UUID 不变**(改 String 需 V5 迁移 UUID→TEXT,扩大 schema 影动面,且真实数据 feature id 全是前端 `crypto.randomUUID()` 生成的合法 UUID,放宽无收益)。改为:`MapWorkerClient.validate` 补 `catch (RestClientException e)` → `MapWorkerCallException`(Spring 6 把 Jackson 反序列化异常封装为 RestClientException,非 brief 推测的 HttpMessageNotReadableException);`MapWorkerResponse.Issue` 注释说明 featureId 必须是合法 UUID,非 UUID → Jackson 拒绝 → FAILED(有意兜底);`MapWorkerClientTest.validate_mapsMalformedBodyToCallException` 守卫测试。
+  - **TX2 兜底(MEDIUM M3)**:`ValidationService.runToCompletion` 重构为外部 try/catch + `doRunToCompletion(runId)`。外部 catch `log.error` + 重新抛出(不静默吞)。RUNNING 超时清理**不引入后台定时扫描**(Explore 实测校验是单次同步 HTTP 返回终态,run 几乎不卡 RUNNING,YAGNI),仅留 `// TODO(M2+)` 注释。
+  - 测试:`ValidationServiceTest`(TX2 回退单元测试,Mockito + Logback ListAppender)、`MapWorkerClientTest.validate_mapsMalformedBodyToCallException`、`test_api.py::test_validate_endpoint_logs_trace_id`。
+- **geometry 拓扑/相交工具(Task 2, `8dbd746`)**:`geometry.py` 新增 4 个函数:`channel_endpoints(feature)`(取首末端点)、`endpoint_distance(a, b)`(XY 距离 math.hypot)、`nearest_channel_distance(point, channels)`(shapely Point-to-LineString 距离)、`segment_intersects_zone(channel_coords, zone_ring)`(相交判定,处理闭合环去重)。复用既有 `_xy`/`points_of`。
+- **config 阈值补充(Task 3, `448fae2`)**:`config.py` 新增 `WAYPOINT_TO_CHANNEL_MAX_DISTANCE_M=3.0`、`DOCK_TO_CHANNEL_MAX_DISTANCE_M=3.0`、`CHANNEL_SPEED_LIMIT_MAX_KPH=18.0`(基于保安机器人最高 5m/s=18km/h)、`CHANNEL_SPEED_LIMIT_MIN_KPH=0.0`。复用既有 `ENDPOINT_TOLERANCE_M=0.5`(约束 2:校验与构建共用同一端点容差)。
+- **TOPO-2xx 拓扑规则(Task 4, `146a8df`)**:`rules_topology.py`(新,103 行)`run_topology_rules(features)` + 4 规则,全部 BLOCKING:
+  - **TOPO-201 端点连通性**:通道端点在 `ENDPOINT_TOLERANCE_M` 内无其他通道端点配对 → 孤立端点,锚点取该端点与最近端点中点。
+  - **TOPO-202 孤立通道**:通道两端点均不与任何其他通道相连 → 孤立通道,锚点取几何中心。
+  - **TOPO-203 任务点到通道距离**:WAYPOINT 到最近通道距离 > `WAYPOINT_TO_CHANNEL_MAX_DISTANCE_M` → 阻断,锚点取任务点坐标。
+  - **TOPO-204 停靠点到通道距离**:DOCK 到最近通道距离 > `DOCK_TO_CHANNEL_MAX_DISTANCE_M` → 阻断,锚点取停靠点坐标。
+  - **只看 features 几何,不消费 relations**(Task 4 设计说明)。10 个单测。
+- **BIZ-3xx 业务安全规则(Task 5, `ce32c4c`)**:`rules_business.py`(新)`run_business_rules(features, bbox_center)` + 4 规则,全部 BLOCKING:
+  - **BIZ-301 定位锚点存在**:至少一个 DOCK 标记 `isLocalizationAnchor`;跨对象,锚点取 `bbox_center`,`feature_id=None`。
+  - **BIZ-302 定位锚点唯一**:多锚点各报一问题。
+  - **BIZ-303 通道限速**:CHANNEL 的 `speedLimitKph` 必须 `0 < v ≤ 18`(显式排除 bool,因 Python bool 是 int 子类,`True` 会被当 1 通过)。
+  - **BIZ-304 通道不穿禁行区**:CHANNEL 与 `zoneType == "NO_GO_ZONE"` 的 ZONE 相交 → 阻断,锚点取相交段中点(shapely intersection 质心)。
+  - 11 个单测。
+- **runner 接入 + 端到端(Task 6, `16440f9` → `d255a9d`)**:`runner.py` 在 `run_geometry_rules` 之后追加 `run_topology_rules(features)` + `run_business_rules(features, _bbox_center(point_cloud_meta))`,四层校验编排(INPUT/GEO/TOPO/BIZ)。3 个端到端测试。接入后暴露三处规则过严,经裁决(Ruling 2)修复:
+  - **C1 单通道守卫**:计划干净地图用单通道期望零问题,但 Task 4 测试断言单通道→TOPO-202,矛盾。裁决:单通道构成规模为 1 的完整网络,无可孤立对象,加 `if len(channels) < 2: return []` 守卫(触及 Task 4)。真正孤立(多条通道中某条不连)仍被检出。
+  - **C2 GEO-101 Point 顶点阈值**:旧"非 ZONE≥2"使 Point 几何(DOCK/WAYPOINT,1 顶点)全部误报。按 geometry_type 分阈值(Polygon 3 / LineString 2 / Point 1),新增 `POINT_MIN_VERTICES=1`(触及 Task 3)。
+  - **C3 遗留 fixture 升级**:BIZ 接入后裸 CHANNEL(无 DOCK→BIZ-301,无 speedLimitKph→BIZ-303)被正确拦截,升级 3 runner + 1 API fixture 为合法干净地图,断言语义未改。
+  - 81 passed,0 failed。
+- **studio-api 退出条件集成测试(Task 7, `69154ed` → `40dd8cc`)**:`ValidationApiIntegrationTest` 新增 2 用例(9 → 11 @Test):
+  - **`channelDisconnectionBlockedAndAnchored`**(TOPO-201):mock worker 返回 BLOCKING issue,断言终态 BLOCKED + issue 落库 + `anchor.x=52.5`(断开处中点,非零具判别力)+ `featureId` 真实 UUID。
+  - **`noGoZoneConflictBlockedAndAnchored`**(BIZ-304):断言终态 BLOCKED + `anchor.x=1.5`(相交段中点,改非零避免退化)+ `featureId` UUID。
+  - 既有 GEO-101 用例补 `featureId.doesNotExist()`(null 不序列化)+ `anchor.x/y` 断言(0.25, 0.5)。**至此 M2 退出条件三类问题(通道断连/禁行冲突/坐标错误)均有锚点三维定位证据**。
+  - 132 passed,0 failed。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → **132 tests,0 failures,0 errors**(M2-2 的 128 + ValidationApiIntegrationTest 新增 2 + GEO-101 用例 anchor 断言增强)
+- `services/map-worker` venv pytest → **81 tests,0 failures**(M2-2 的 48 + geometry 工具 + TOPO 10 + BIZ 11 + runner 端到端;含 1 个预存 `StarletteDeprecationWarning`,非本任务引入,留作既有技术债)
+
+### M2 退出条件核对(蓝图第 10.2 节)
+
+| 退出条件 | 规则层(map-worker pytest) | studio-api 边界(集成测试) | 状态 |
+|---|---|---|---|
+| 通道断连阻断+精确定位 | TOPO-201/202 单测(Task 4) | `channelDisconnectionBlockedAndAnchored`(anchor 52.5,0,0) | ✅ |
+| 禁行冲突阻断+精确定位 | BIZ-304 单测(Task 5) | `noGoZoneConflictBlockedAndAnchored`(anchor 1.5,2.5,0) | ✅ |
+| 坐标错误阻断+精确定位 | INPUT-0xx/GEO-1xx 单测(M2-2) | `validationBlocksWhenWorkerReturnsBlockingIssue`(anchor 0.25,0.5,0) | ✅ |
+
+### 核心不变量保持
+
+1. **端点容差单一常量(约束 2)**:TOPO-201 复用 `config.ENDPOINT_TOLERANCE_M`(0.5m),与 M2-5 的 `stitching.py` 共用同一判据,规则函数内无硬编码阈值。
+2. **规则阈值全部可配置(约束 4)**:距离/限速阈值集中在 `config.py`,经 `os.environ.get` 可覆盖;仅 `POINT_MIN_VERTICES=1` 硬编码(几何定义性常量,Point 恒 1 顶点)。
+3. **两种 FAILED 语义(约束 8)**:TOPO/BIZ 全部 BLOCKING → worker 正常返回 → 终态 BLOCKED;worker 异常 → FAILED(既有覆盖)。无混淆。
+4. **worker 无状态不连库(约束 9)**:TOPO/BIZ 规则输入全部来自 `snapshot_content`(解析的 features)+ `point_cloud_meta`(bbox_center),无持久化或回查 studio-api。
+5. **规则集版本 `2026.1` 不变(约束 5)**:M2-3 是同一规则集内的规则补全,不升级版本。
+6. **featureId 保持 UUID 类型(裁决 1)**:不放宽为 String(V4 迁移列是 UUID);非 UUID → Jackson 拒绝 → FAILED 是有意兜底,已显式 catch 转译。
+
+### Deferred 项(终审裁定,不阻塞 M2-3)
+
+1. **map-worker 测试 `StarletteDeprecationWarning`**(预存,非本任务引入):FastAPI TestClient 用 httpx 弃用,修复需升级 starlette/httpx2,超 M2-3 范围。留作既有技术债。
+2. **ValidationApiIntegrationTest 两新用例结构同构**:可抽 `assertBlockedAndAnchored(code, featureId, anchorX, anchorY, anchorZ, category)` helper。仅 2 用例尚可接受,若 M2-4 前端校验面板再加同模式用例再抽(YAGNI)。
+3. **RUNNING 超时清理未引入**:校验是单次同步 HTTP 返回终态,run 几乎不卡 RUNNING;`runToCompletion` 外部 catch 已兜底二次失败。后台定时扫描留 TODO(M2+)。
+
+### 交接契约(M2-4/M2-5 固定接口)
+
+- `run_validation(snapshot_content, point_cloud_meta) -> ValidateResponse` 是 map-worker 校验唯一入口;四层规则(INPUT/GEO/TOPO/BIZ)顺序拼接 issues,`by_layer` 自动累加。M2-4 前端读 `ValidateResponse.issues` + `summary`,不改规则逻辑。
+- TOPO/BIZ 规则产出全部是 `BLOCKING`,严重性只能是 `BLOCKING`/`WARNING`;终态判定(`resp.hasBlocking()` → BLOCKED)不变。
+- **TOPO-201 端点容差 `ENDPOINT_TOLERANCE_M=0.5` 与 M2-5 `stitching.py` 共用同一常量**——M2-5 缝合通道端点时必须用同一判据,不得另写阈值(否则校验通过的端点缝合会断连)。
+- `geometry.py` 的 `channel_endpoints`/`segment_intersects_zone` 等工具可被 M2-5 缝合逻辑复用,不重写。
+- 锚点坐标:`Issue.anchor` 是 `tuple[float,float,float]`(XY 投影坐标),经 runner `_to_model` → `IssueAnchor{x,y,z}` → studio-api `ValidationIssueEntity.anchorX/Y/Z` 三列 → GET /issues 响应嵌套 `{x,y,z}`。三维坐标全程不丢精度。
+- `POINT_MIN_VERTICES=1` 硬编码(不进 `os.environ.get`):Point 几何恒 1 顶点是定义性常量,非可调阈值。若后续需配置统一走 config 模式再改。
 
 ## 启动方式
 
