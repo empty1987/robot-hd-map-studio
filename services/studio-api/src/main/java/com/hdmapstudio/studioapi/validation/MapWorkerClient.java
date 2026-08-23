@@ -10,6 +10,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 /**
  * Java 侧同步调用 map-worker 的 HTTP 客户端(M2-2 新建,无先例)。
@@ -50,6 +51,13 @@ public class MapWorkerClient {
             // 连接失败/超时/不可达
             log.warn("map-worker 不可达或超时 traceId={}", header, e);
             throw new MapWorkerCallException("map-worker 不可达或超时", e);
+        } catch (RestClientException e) {
+            // 反序列化失败(worker 返回 2xx 但 body 畸形,如 featureId 非 UUID)
+            // DefaultRestClient.readWithMessageConverters 把 Jackson 的 HttpMessageNotReadableException
+            // 包成 RestClientException 抛出 → 此处显式转译为 MapWorkerCallException(→ 终态 FAILED)
+            // M2 清理:使"畸形响应→FAILED"走显式转译,而非依赖 ValidationService 第三层 catch(Exception)
+            log.warn("map-worker 响应反序列化失败 traceId={}", header, e);
+            throw new MapWorkerCallException("map-worker 响应不可读", e);
         }
     }
 }

@@ -76,4 +76,19 @@ class MapWorkerClientTest {
         assertThatThrownBy(() -> client.validate(sampleRequest()))
                 .isInstanceOf(MapWorkerCallException.class);
     }
+
+    @Test
+    void validate_mapsMalformedBodyToCallException() {
+        // M2 清理守卫:worker 返回 2xx 但 featureId 非 UUID → Jackson 反序列化失败
+        // → 应转译为 MapWorkerCallException(→ 终态 FAILED,不静默逃逸到上层 catch(Exception))
+        server.expect(requestTo("http://map-worker/internal/validate"))
+                .andRespond(withSuccess(
+                        "{\"issues\":[{\"code\":\"TOPO-201\",\"severity\":\"BLOCKING\","
+                        + "\"message\":\"断连\",\"featureId\":\"not-a-uuid\","
+                        + "\"anchor\":{\"x\":1,\"y\":2,\"z\":3}}],"
+                        + "\"summary\":{\"blockingCount\":1,\"warningCount\":0,\"byLayer\":{\"TOPO\":1}}}",
+                        MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.validate(sampleRequest()))
+                .isInstanceOf(MapWorkerCallException.class);
+    }
 }

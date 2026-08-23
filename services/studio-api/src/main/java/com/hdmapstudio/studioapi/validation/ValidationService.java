@@ -161,6 +161,18 @@ public class ValidationService {
      * 任何异常(worker 超时/manifest 读取失败)→ FAILED(约束 6)。
      */
     public ValidationRun runToCompletion(UUID runId) {
+        try {
+            return doRunToCompletion(runId);
+        } catch (Exception e) {
+            // M2-2 遗留 M3:TX2 自身失败(runToCompletion 内部 finalize 抛)兜底
+            // 同步链路下 run 几乎不卡 RUNNING(单次 HTTP 返回终态),此 catch 是最后防线
+            // TODO(M2+): 若引入异步校验则补 RUNNING 超时清理(@Scheduled 扫描超时 RUNNING)
+            log.error("校验运行异常 runId={}", runId, e);
+            throw e;  // 让 Controller 的全局异常处理器映射为 500,不静默吞
+        }
+    }
+
+    private ValidationRun doRunToCompletion(UUID runId) {
         MapWorkerRequest request;
         try {
             request = buildWorkerRequest(runId); // 取快照 + manifest 包围盒,可能抛

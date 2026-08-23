@@ -1,5 +1,6 @@
 """FastAPI TestClient 端到端:/health 与 /internal/validate。"""
 import json
+import logging
 
 from fastapi.testclient import TestClient
 
@@ -45,3 +46,22 @@ def test_validate_bad_snapshot_returns_400():
                                                "maxX": 1, "maxY": 1, "maxZ": 1}}}
     r = client.post("/internal/validate", json=body)
     assert r.status_code == 400
+
+
+def test_validate_endpoint_logs_trace_id(caplog):
+    """约束 10:worker 端读 X-Trace-Id 记日志,可关联 studio-api 侧链路。"""
+    snap = json.dumps({
+        "schemaVersion": "1.0", "revisionId": "r1",
+        "source": {"pointCloudAssetId": "a", "pointCloudSha256": "abc",
+                   "srid": 4547, "origin": {"x": 0, "y": 0, "z": 0}},
+        "features": [], "relations": [],
+    }, sort_keys=True)
+    meta = {"srid": 4547, "origin": {"x": 0, "y": 0, "z": 0},
+            "sha256": "abc", "boundingBox": {"minX": -1, "minY": -1, "minZ": 0, "maxX": 1, "maxY": 1, "maxZ": 1}}
+    with caplog.at_level(logging.INFO, logger="map-worker"):
+        resp = client.post("/internal/validate",
+                          json={"snapshotId": "s1", "snapshotContent": snap, "pointCloudMeta": meta},
+                          headers={"X-Trace-Id": "trace-abc-123"})
+    assert resp.status_code == 200
+    # 约束 10:traceId 必须出现在某条日志记录里
+    assert any("trace-abc-123" in r.getMessage() for r in caplog.records)

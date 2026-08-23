@@ -31,7 +31,10 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=400, content={"code": "BAD_SNAPSHOT", "message": str(exc)})
 
     @app.post("/internal/validate", response_model=ValidateResponse)
-    async def validate(req: ValidateRequest) -> ValidateResponse:
+    async def validate(request: Request, req: ValidateRequest) -> ValidateResponse:
+        # 约束 10:读 X-Trace-Id 关联 studio-api 侧链路(Java 端 MapWorkerClient 发送)
+        trace_id = request.headers.get("x-trace-id", "unknown")
+        logger.info("校验请求 snapshotId=%s traceId=%s", req.snapshot_id, trace_id)
         # worker 内部未捕获异常由 FastAPI 默认 → 500
         return run_validation(req.snapshot_content, req.point_cloud_meta)
 
