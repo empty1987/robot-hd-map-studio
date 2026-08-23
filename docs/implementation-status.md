@@ -23,6 +23,7 @@
 | M1-3 子阶段 C(第一片:锁冲突/断网健壮性) | 锁冲突自动轮询重试、断网恢复 online 事件立即重试、真实双窗口/断网 e2e 验证 | ✅ 完成(6 个提交 SDD,后端/契约零改动,256 Vitest + 2 个真实双窗口/断网 e2e 通过;整分支评审 APPROVED,已合并至 master) |
 | M1-3 子阶段 B(关系连接)、子阶段 C 后续、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
 | M2-1 | 契约扩展 + V4 迁移 + ValidationModule 骨架 | ✅ 完成(6 任务 SDD,120 tests,终审 WITH FIXES→修复后 scoped re-review APPROVED,已合并至 master) |
+| M2-2 | map-worker(INPUT/GEO 规则 + /internal/validate)+ studio-api 校验闭环(三终态推进) | ✅ 完成(11 任务 SDD,studio-api 128/128 + map-worker 48/48,终审 1 HIGH 已修 APPROVED,已合并至 master) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -630,6 +631,72 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `RULE_SET_VERSION = "2026.1"` 定义在 `ValidationService`;M2-2 规则集演进时同步更新此常量与 `ValidationSummary.ruleSetVersion`。
 - `map_package` 表本片未建(M2-6 才建),`FlywayMigrationTest` 用 `.doesNotContain("map_package")` 守住这一边界——若未来迁移误提前建表,本片测试即失败。
 - CORS 无需扩展:新端点仅 GET/POST,无新自定义头。
+
+## M2-2:map-worker(INPUT/GEO 规则)+ studio-api 校验闭环
+
+**范围**:M2 质量闭环的第一个 Python 服务 + studio-api 把 M2-1 停在 `RUNNING` 的 `ValidationRun` 推进到终态。新建 `services/map-worker`(FastAPI + pydantic + shapely,无状态、无 DB、不持久化任何东西),实现坐标/几何基础层 + INPUT-0xx(输入完整性)+ GEO-1xx(几何自洽)两类规则 + `POST /internal/validate` 端点;studio-api 侧 `MapWorkerClient` 同步调用 worker、`ValidationService.runToCompletion` 把 worker 返回的问题回写为 `PASSED`/`BLOCKED`/`FAILED` 三终态,并 DRY 抽取 `ManifestService`(读 manifest 包围盒供 worker 用)。前端 `validation-panel` 本片不涉及。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md](superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md) / [docs/superpowers/plans/2026-08-23-m2-2-map-worker-input-geo-rules.md](superpowers/plans/2026-08-23-m2-2-map-worker-input-geo-rules.md)。
+
+**提交范围**: `7688846..85b83fc`(5 次实现提交 + 1 次 H1 修复 + 1 次计划源文本同步,11 任务 SDD,40 个文件,+1719/-55)
+**分支**: `feat/m2-2-map-worker-input-geo-rules`(从 master `7688846` 切出,fast-forward 合并至 master,feature 分支已删除)
+
+### 产出物
+
+- **map-worker Python 骨架 + Dockerfile + compose(Task 1, `449c82e`)**:多阶段镜像构建(Python 3.11-slim + venv),`app/main.py` FastAPI 应用 + 占位 `/internal/validate` 端点;`infra/compose/docker-compose.yml` 新增 `map-worker` 服务块(端口 4001,依赖 `studio-api`);`pyproject.toml` 锁定 FastAPI/uvicorn/pydantic/shapely/pytest。`COPY services/map-worker/app ./app`(build context=仓库根,与 asset-worker 写法一致)。
+- **坐标基础层 `coordinates.py`(Task 2, `fa87ca3`)**:`project_local_to_latlon(x, y, srid)` 经 EPSG:4547(高斯-克吕格)反算经纬度;`reverse_project` 单测覆盖正向/反向/纬度余弦缩放。修正了计划 brief 测试 `test_reverse_project_x_scaled_by_cos_latitude` 的解构 bug(`lon_low_lat, _ =` 取了 lat 而非 lon → `_, lon_low_lat =`)。
+- **GeoJSON 解析 `features.py`(Task 3, `79ebf83`)**:`parse_snapshot(content: str) -> Snapshot` 解析快照 JSON 为 pydantic 模型(`ParsedFeature`/`ParsedRelation`),snake_case 字段 + `alias_generator=to_camel` + `populate_by_name=True` 使 JSON 键为 camelCase(与 Java 端契约一致)。6 个单测覆盖五类对象解析。
+- **shapely 几何封装 `geometry.py`(Task 4, `ff2f4e4`)**:`points_of(feature)` 统一从 Point/LineString/Polygon 取坐标点列表;`feature_centroid`/`is_closed`/`is_simple`/`is_valid` 几何判定。修正了 brief 两处测试数据缺陷(3 点 ring 与 `len>=4` 矛盾、三角形 ring 与期望正方形质心矛盾),实现代码逐字未改。
+- **INPUT-0xx 规则 `rules_input.py`(Task 5, `a7b21ae`)**:`INPUT-101`(srid 缺失/非法)、`INPUT-102`(origin 缺失/不完整)输入完整性规则。4 个单测。
+- **GEO-1xx 规则 `rules_geometry.py`(Task 6, `55f630e`)**:`GEO-101`(通道/设施线不闭合)、`GEO-102`(区域外环自交)、`GEO-103`(区域多边形不有效)几何自洽规则;锚点用对象几何质心(`feature_centroid`),点数不足时手算均值(修正 brief `feature_centroid(f) if pts else (0,0,0)` 的 shapely 构造崩溃缺陷)。11 个单测,全量 40 passed 无回归。
+- **runner + 端点 `runner.py`/`main.py`(Task 7, `fe8b1c3`)**:`run_validation(request)` 编排(INPUT 规则 → GEO 规则 → 聚合 `ValidationSummary`),`POST /internal/validate` 端点消费 pydantic 模型,422 处理 pydantic 校验失败。48 passed 全绿。
+- **ManifestService 抽取(Task 8, `c90b48c`)**:`com.hdmapstudio.studioapi.asset.ManifestService.readManifest(manifestUri)` 从 MinIO 读 manifest.json(内部客户端 `@Qualifier(MinioConfig.INTERNAL)`,不预签名),供 `ValidationService.buildWorkerRequest` 取包围盒。`ManifestServiceTest` 2 个 + `ManifestSuccessPathIntegrationTest` 2 个回归。修正 4 处 brief 疏漏(MinioClient Qualifier、GetObjectResponse 第4参 `String`、Mockito checked 异常、Controller catch 块编译)。
+- **MapWorkerClient + 配置 + DTO(Task 9, `b53e998`)**:`MapWorkerClient.validate(MapWorkerRequest)` 同步 HTTP 调用 `map-worker:4001/internal/validate`,`MapWorkerCallException` 封装 4xx/5xx/超时;`MapWorkerConfig` 配置 `RestClient` 超时(用 Spring Boot 3.3.4 API `ClientHttpRequestFactorySettings.DEFAULTS` + `ClientHttpRequestFactories.get`,非 brief 写的 3.4+ `ClientHttpRequestFactoryBuilder`);`MapWorkerRequest`/`MapWorkerResponse` record DTO(`Issue`/`Anchor`/`Summary`);traceId 从 MDC 读作 `X-Trace-Id` 头透传。4 个单测。
+- **ValidationService 终态推进(Task 10, `7e4a2e2`)**:`runToCompletion(runId)` 在 M2-1 的 TX1 提交后执行(自身非事务):`buildWorkerRequest`(取快照 content 自洽解析 source 段 + manifest 包围盒)→ `mapWorkerClient.validate` → `finalizeValidationRun`(TX2 编程式 `TransactionTemplate` 原子写 status/issues/summary)。三终态:worker 返回有 BLOCKING issue → `BLOCKED`,无 BLOCKING → `PASSED`,任何异常 → `finalizeAsFailed`(TX2 写 `FAILED` + 空 summary,reason 进日志不进 summary,约束 6)。`SnapshotSerializerTest` 9/9 绿。
+- **校验闭环集成测试 + compose 验证(Task 11, `a82bc32`)**:`ValidationApiIntegrationTest` 重写为 9 个用例(PASSED/BLOCKED/FAILED 三终态各一 + 权限/404/哈希一致),`@MockBean(MapWorkerClient/ManifestService)` + `@BeforeEach` lenient 默认绿桩 + `prepareManifestUri` helper(GET 会话取 assetId → PATCH manifest with SYSTEM_WORKER token)。补 `private static final Logger log` + `finalizeAsFailed log.warn`(修 Task 10 MEDIUM:reason 原先被静默吞)。compose 构建冒烟 422(pydantic 校验失败,符合 4xx 期望)。
+- **H1 修复(终审 HIGH, `147bb93`)**:`runToCompletion` worker 调用 catch 原仅 `MapWorkerCallException`,worker 返回 2xx 但响应体反序列化失败(如 featureId 非 UUID)抛 `RestClientException` 逃逸 → run 永久卡 `RUNNING`,违反约束 6。拓宽为 `catch (Exception e)` → `finalizeAsFailed`。ValidationApiIntegrationTest 9/9 + 全量 128/128 无回归。
+- **计划源文本同步(`85b83fc`)**:4 处 brief 测试修正(test_reverse_project 解构、test_is_closed 4 点闭合环、test_feature_centroid_polygon 闭合正方形、GEO-101 锚点手算均值)合并前提交到 feat 分支,确保 master 上文档与实现匹配。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → **128 tests,0 failures,0 errors**(M2-1 的 120 + ManifestServiceTest 2 + MapWorkerClientTest 4 + ValidationApiIntegrationTest 重写增量 + H1 修复无回归)
+- `services/map-worker` venv pytest → **48 tests,0 failures**(coordinates 4 + features 6 + geometry 15 + rules_input 4 + rules_geometry 11 + runner/end-to-end 8)
+- `pnpm run bootstrap` → 退出码 0
+- compose 构建冒烟:`docker compose -f infra/compose/docker-compose.yml build map-worker` 成功;`POST http://localhost:4001/internal/validate` 空体 → **HTTP 422**(pydantic 校验失败,返回 missing 字段提示 snapshotId/snapshotContent/pointCloudMeta,Task 7 错误处理器生效)
+
+### 核心不变量保持
+
+1. **哈希链可追溯(约束 1/5/7)**:`SnapshotSerializer` source 段(`pointCloudAssetId`/`pointCloudSha256`/`srid`/`origin`)与 `buildWorkerRequest` 解析自洽;`ValidationRun` 指向 TX1 冻结的不可变快照;`RULE_SET_VERSION = "2026.1"` 不变。worker 读的是冻结内容,用户校验期间继续编辑不影响本次结论。
+2. **两种失败语义(约束 6)**:`status=FAILED`(系统故障,worker 崩溃/超时/响应畸形,用户重试)vs `status=BLOCKED`(业务结论,存在 BLOCKING issue,用户修复)vs `status=PASSED`(无 BLOCKING)。H1 修复后,worker 响应反序列化失败不再卡 RUNNING,一律 FAILED。
+3. **事务边界(约束 8)**:`startValidation` 是 `@Transactional`(TX1:冻结快照 + 创建 RUNNING run);`runToCompletion` 自身非事务,worker 调用 + TX2 终态写入在 TX1 提交后进行,用编程式 `TransactionTemplate`(非 `@Transactional` 自调用,避免同 bean 内 `this.finalize(...)` 不走代理、TX 不生效的陷阱)。
+4. **worker 无状态/无 DB(约束 9)**:map-worker 不持久化任何东西,所有持久化由 studio-api 完成。
+5. **快照自包含(约束 7)**:`revision_snapshot.content` 存储包含 `source:{pointCloudAssetId, pointCloudSha256, srid, origin:{x,y,z}}` + features + relations 的完整规范化 JSON,worker 无需回查 DB。
+
+### Deferred 项(终审裁定,3 MEDIUM 纳入 M2-3 收尾,5 LOW 非阻塞观察)
+
+**MEDIUM(纳入 M2-3,不阻塞 M2-2 合并)**
+
+1. **M1 — traceId 透传只实现一半(约束 10)**:Java 侧 `MapWorkerClient` 正确发 `X-Trace-Id`(有单测验证),但 map-worker `/internal/validate` 端点不注入 `Request`、不读头、不记日志。约束 10"worker 端日志关联"未达成。修复:端点注入 `Request`,读 `x-trace-id` 记日志。
+2. **M2 — featureId 类型不对称(约束 11 漂移源)**:`MapWorkerResponse.java` 的 `featureId` 是 `UUID`,Python `models.py` 是 `str | None`。Java 强 UUID / Python 宽 str 不对称;worker 任何非 UUID 字符串会触发反序列化失败(H1 已拓宽为 FAILED,不再卡 RUNNING,但契约漂移源仍在)。修复:Java 侧放宽为 `String`。
+3. **M3 — TX2 自身失败 run 卡 RUNNING**:`finalizeAsFailed`/`finalizeValidationRun` 用 `txTemplate.execute`;若 TX2 提交瞬间 DB 故障,异常逃逸,run 留 `RUNNING`。FAILED 恢复路径自身可二次失败。修复:最外层 try/catch 至少记日志;M2 外加 RUNNING 超时清理 TODO。
+
+**LOW(非阻塞观察项)**
+
+4. `objectKeyFromUri` 在 `ManifestController` 与 `ManifestService` 双实现漂移(Task 8 已知未消除)。
+5. `writeSummary`/`emptySummary` 代码重复,可抽 `serializeSummary`(Task 10 已知)。
+6. GEO-103 用 `not poly.is_valid` 覆盖略大于"自交"(语义略宽,但能捕获自交)。
+7. compose `PORT=4001` env 未被 worker 使用(Dockerfile 硬编码)。
+8. `MapWorkerRequest.java` 未使用 import `java.util.List`(Task 9 已知)。
+
+### 交接契约(M2-3 固定接口)
+
+- `MapWorkerClient.validate(MapWorkerRequest) -> MapWorkerResponse` 是 studio-api 调用 map-worker 的唯一入口;`MapWorkerRequest` 含 `snapshotId`/`snapshotContent`(自洽 JSON)/`pointCloudMeta`(srid/origin/sha256/boundingBox);`MapWorkerResponse` 含 `issues`/`summary`。M2-3 扩展规则集时只改 worker 内部,不改这个契约形状(除非修 M2 的 featureId 放宽)。
+- `POST http://map-worker:4001/internal/validate` 是 map-worker 唯一端点,无鉴权(内部端点,compose 网络隔离),返回 `MapWorkerResponse` JSON。worker 无状态,可水平扩展。
+- `ManifestService.readManifest(manifestUri) -> PointCloudManifest` 是读取 manifest 包围盒(及任何 manifest 字段)的统一入口,不要在 `ValidationService` 或其他地方重新实现 MinIO 读取。
+- `ValidationService.runToCompletion(runId)` 是把 RUNNING run 推进到终态的唯一入口;`finalizeValidationRun`(PASSED/BLOCKED)与 `finalizeAsFailed`(FAILED)是两条 TX2 写入路径,不要绕过它们直接改 `ValidationRunEntity`。
+- `ValidationSummary` 契约无 `message` 字段——FAILED 的 reason 只进日志,不进 summary(约束 6),不要为加 reason 而扩展契约。
+- 三终态判定:`resp.hasBlocking()`(检查 issues 中是否有 `"BLOCKING"` 严重性)→ BLOCKED,否则 PASSED;任何异常 → FAILED。M2-3 加新规则时,严重性仍只能是 `BLOCKING`/`WARNING`,终态判定逻辑不变。
+- map-worker Python 栈:Python 3.11 + FastAPI + pydantic + shapely + pytest,venv 在 `services/map-worker/.venv/`;pydantic 字段 snake_case + `alias_generator=to_camel` 使 JSON 键 camelCase。后续规则模块遵循同一模式。
 
 ## 启动方式
 

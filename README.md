@@ -156,4 +156,57 @@ pnpm --filter studio-web run dev
 
 夹具文件位于 `docs/fixtures/demo-park-a/`(程序化生成的去标识化合成数据,617 点 + 21 帧轨迹),是蓝图 9.1 `docs/fixtures/` 目录约定的"去标识化小型测试点云及地图基线"落地。
 
+### M2-2:map-worker(INPUT/GEO 校验规则)+ studio-api 校验闭环
+
+新增 `services/map-worker`(Python 3.11 / FastAPI / pydantic / shapely),无状态、无 DB,通过 `POST /internal/validate` 被 `studio-api` 同步调用,跑 INPUT-0xx(输入完整性)+ GEO-1xx(几何自洽)规则并返回 `MapWorkerResponse`(issues + summary)。`studio-api` 侧 `ValidationService.runToCompletion` 把 M2-1 停在 `RUNNING` 的 `ValidationRun` 推进为 `PASSED`/`BLOCKED`/`FAILED` 三终态。整栈(postgres + minio + studio-api + asset-worker + map-worker)可一键启动:
+
+```bash
+# 1. 准备环境变量(首次)
+cp infra/compose/.env.example infra/compose/.env
+
+# 2. 构建并启动整栈(含 map-worker 多阶段镜像构建)
+docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env up -d --build
+
+# 3. 验证健康检查
+curl -sf http://localhost:8080/actuator/health   # studio-api → {"status":"UP"}
+curl -sf http://localhost:4001/internal/validate  # map-worker 空体 → 422(pydantic 校验,符合预期)
+
+# 4. 清理
+docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env down -v
+```
+
+本地开发 map-worker(不经 Docker):
+
+```bash
+# 创建 venv 并安装依赖(首次)
+python -m venv services/map-worker/.venv
+services/map-worker/.venv/Scripts/python -m pip install -e services/map-worker
+
+# 启动(默认端口 4001)
+services/map-worker/.venv/Scripts/uvicorn app.main:app --port 4001 --reload --app-dir services/map-worker
+```
+
+运行测试套件:
+
+```bash
+# studio-api(Java)
+mvn -f services/studio-api/pom.xml test
+# 128 tests, 0 failures:
+#   AssetApiIntegrationTest(5) + CorsConfigTest(5) + SessionApiIntegrationTest(3) +
+#   RevisionApiIntegrationTest(32) + FeatureApiIntegrationTest(13) +
+#   ManifestServiceTest(2) + ManifestSuccessPathIntegrationTest(2) +
+#   MapWorkerClientTest(4) + ValidationApiIntegrationTest(9) +
+#   SnapshotSerializerTest(8) + FlywayMigrationTest + SecurityBaselineTest + ...
+#   (M2-2 净增:MapWorkerClientTest 4 + ValidationApiIntegrationTest 重写为 9 + ManifestServiceTest 2)
+
+# map-worker(Python,需先建 venv)
+services/map-worker/.venv/Scripts/python -m pytest services/map-worker/tests
+# 48 tests, 0 failures:
+#   coordinates(4) + features(6) + geometry(15) + rules_input(4) + rules_geometry(11) + runner/end-to-end(8)
+```
+
+校验闭环数据流:`POST /api/v1/map-sessions/{sessionId}/revision/validate`(MAP_EDITOR)→ `ValidationService.startValidation`(TX1:冻结快照 + 创建 RUNNING `ValidationRun`)→ `runToCompletion`:`MapWorkerClient` 携 `X-Trace-Id` 同步调 `map-worker:4001/internal/validate`(请求体含快照 content + manifest 包围盒)→ worker 跑 INPUT/GEO 规则返回 issues/summary → `finalizeValidationRun`(TX2:有 BLOCKING → `BLOCKED`,无 → `PASSED`,落 issues);worker 调用失败/响应畸形 → `finalizeAsFailed`(`FAILED`,reason 进日志不进摘要)。三终态经 `GET /api/v1/validation-runs/{runId}` 与 `GET /api/v1/validation-runs/{runId}/issues` 查询。详见 `docs/implementation-status.md` 的 M2-2 章节。
+
+map-worker 是 M2 质量闭环里第一个 Python 服务,无状态无 DB,所有持久化由 studio-api 完成;内部端点无鉴权,靠 compose 网络隔离。
+
 **排障:如果浏览器打开 `VIEWER_URL` 后一直显示"点云:加载中或尚未绑定"或网络错误**,常见原因是本机 `localhost` 的 IPv6(`::1`)解析路径被 VPN/安全客户端等软件影响,导致 Docker 转发的容器端口经 `localhost` 连不通(原生进程如 Vite dev server 不受影响,`127.0.0.1` 直连通常也不受影响)。排查方法:`curl http://127.0.0.1:8080/actuator/health` 能通但 `curl http://localhost:8080/actuator/health` 不通,即可确认是这个问题。规避方式:在 `infra/compose/.env` 中设置 `MINIO_PUBLIC_ENDPOINT=http://127.0.0.1:9000`(浏览器直连 MinIO 用),并在运行 `seed-demo-fixture`/`register-fixture`/`pnpm --filter studio-web run e2e` 时通过 `STUDIO_API_URL`/`ASSET_WORKER_URL`/`MINIO_ENDPOINT`/`VITE_STUDIO_API_URL` 环境变量临时覆盖为 `127.0.0.1`。**注意不要把 `MINIO_ENDPOINT` 当作 `demo:m0` 整条命令链的前缀覆盖**——它同时是 `docker-compose.yml` 里 studio-api 容器内部连接 MinIO 用的变量名(容器内必须是 `http://minio:9000`),整链路统一覆盖会连带污染容器内部配置;只在单独调用 `seed-demo-fixture`/e2e 时覆盖即可。
