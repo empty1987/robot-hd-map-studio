@@ -130,11 +130,9 @@ public class SnapshotSerializer {
     /**
      * 递归把所有 Map 换成 TreeMap(键字典序)。
      *
-     * <p>只靠 ORDER_MAP_ENTRIES_BY_KEYS 不够——那个特性作用于序列化阶段,但
-     * geometry/properties 是从数据库 TEXT 列反序列化出来的嵌套结构,里层 Map
-     * 的迭代顺序取决于反序列化实现。显式递归排序保证不依赖 Jackson 的内部行为。
+     * <p>纵深防御:即使上层 ObjectMapper 的 {@code ORDER_MAP_ENTRIES_BY_KEYS} 配置
+     * 被移除或绕过,TreeMap 仍保证键有序。两者叠加不改变正确性,只是多一道保险。
      */
-    @SuppressWarnings("unchecked")
     private Object sortKeysDeep(Object value) {
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> sorted = new TreeMap<>();
@@ -144,6 +142,12 @@ public class SnapshotSerializer {
         if (value instanceof List<?> list) {
             // 数组顺序是几何语义的一部分(折线顶点顺序),绝不能排序,只递归处理元素
             return list.stream().map(this::sortKeysDeep).toList();
+        }
+        // 叶子防御:若未来启用 USE_BIG_DECIMAL_FOR_FLOATS,properties 中的 BigDecimal
+        // 会绕过 canonicalDecimal,而 Jackson 序列化 BigDecimal.toString() 保留标度
+        // (1.0 ≠ 1.00),静默破坏哈希链。此处统一规范化,闭合该失效路径。
+        if (value instanceof BigDecimal bd) {
+            return canonicalDecimal(bd);
         }
         return value;
     }

@@ -379,7 +379,7 @@ paths:
       operationId: startValidation
       summary: 冻结当前草稿快照并创建校验运行
       security:
-        - bearerAuth: [MAP_EDITOR, MAP_REVIEWER, SYSTEM_WORKER]
+        - bearerAuth: [MAP_EDITOR]
       parameters:
         - $ref: "#/components/parameters/SessionId"
       responses:

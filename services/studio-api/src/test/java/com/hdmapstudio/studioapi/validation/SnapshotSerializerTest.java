@@ -131,6 +131,22 @@ class SnapshotSerializerTest {
     }
 
     @Test
+    void bigDecimalInPropertiesDoesNotBreakHash() {
+        // 当前 FeatureService.readJson 用默认 ObjectMapper,数值反序列化为 Double/Integer,
+        // properties 不含 BigDecimal。但若未来启用 USE_BIG_DECIMAL_FOR_FLOATS,properties
+        // 里的 BigDecimal 会绕过 origin 的 canonicalDecimal——此处用显式 BigDecimal 构造
+        // properties,验证叶子防御路径:同值不同标度(1.0 vs 1.00)必须产出相同哈希。
+        var id = UUID.fromString("33333333-3333-3333-3333-333333333333");
+        var scale1 = feature(id, "WAYPOINT", Map.of("value", new BigDecimal("1.0")));
+        var scale2 = feature(id, "WAYPOINT", Map.of("value", new BigDecimal("1.00")));
+
+        String h1 = serializer.sha256(serializer.serialize(List.of(scale1), List.of(), context()));
+        String h2 = serializer.sha256(serializer.serialize(List.of(scale2), List.of(), context()));
+
+        assertThat(h1).isEqualTo(h2);
+    }
+
+    @Test
     void nullOriginDoesNotCrash() {
         // 资产可能尚未写入坐标基准(理论上被 ASSET_COORDINATE_ORIGIN_MISSING 挡住,
         // 但序列化器不应假设上游一定校验过)
