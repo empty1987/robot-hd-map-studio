@@ -22,7 +22,7 @@
 | **M1** | **单人直接 3D 编辑:编辑锁、幂等操作、五类对象工具、自动保存、ETag 冲突、锁冲突/断网健壮性** | **✅ 完成(M1 退出条件已验证,已合并至 master)** |
 | M1-3 子阶段 C(第一片:锁冲突/断网健壮性) | 锁冲突自动轮询重试、断网恢复 online 事件立即重试、真实双窗口/断网 e2e 验证 | ✅ 完成(6 个提交 SDD,后端/契约零改动,256 Vitest + 2 个真实双窗口/断网 e2e 通过;整分支评审 APPROVED,已合并至 master) |
 | M1-3 子阶段 B(关系连接)、子阶段 C 后续、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
-| M2-1 | 契约扩展 + V4 迁移 + ValidationModule 骨架 | ✅ 完成(6 任务 SDD,119 tests,待整分支终审+合并) |
+| M2-1 | 契约扩展 + V4 迁移 + ValidationModule 骨架 | ✅ 完成(6 任务 SDD,120 tests,终审 WITH FIXES→修复后 scoped re-review APPROVED,已合并至 master) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
