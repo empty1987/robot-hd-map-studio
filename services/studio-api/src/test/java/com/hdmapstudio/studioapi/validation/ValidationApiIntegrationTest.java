@@ -226,6 +226,82 @@ class ValidationApiIntegrationTest {
     }
 
     @Test
+    void channelDisconnectionBlockedAndAnchored() throws Exception {
+        // 退出条件:通道断连(TOPO-201)被阻断并精确定位(锚点=断开处中点 52.5,0,0)
+        String sessionId = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        prepareManifestUri(sessionId, editorToken);
+
+        // 覆盖默认桩:worker 返回 1 个 BLOCKING issue(通道端点孤立)
+        var topoIssue = new MapWorkerResponse.Issue(
+                "TOPO-201", "BLOCKING", "通道 c1 端点孤立",
+                UUID.fromString("11111111-1111-1111-1111-111111111111"),
+                new MapWorkerResponse.Anchor(52.5, 0.0, 0.0));
+        when(mapWorkerClient.validate(any())).thenReturn(new MapWorkerResponse(
+                List.of(topoIssue),
+                new MapWorkerResponse.Summary(1, 0, Map.of("TOPO", 1))));
+
+        String runId = startValidationAndReadId(sessionId, editorToken);
+
+        // 约束 8:BLOCKING issue → 终态 BLOCKED(业务结论,非系统故障)
+        mockMvc.perform(get("/api/v1/validation-runs/{id}", runId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("BLOCKED"))
+                .andExpect(jsonPath("$.summary.blockingCount").value(1));
+
+        // issue 落库且锚点三维坐标精确(退出条件:精确定位)
+        mockMvc.perform(get("/api/v1/validation-runs/{id}/issues", runId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].code").value("TOPO-201"))
+                .andExpect(jsonPath("$[0].severity").value("BLOCKING"))
+                .andExpect(jsonPath("$[0].featureId").value("11111111-1111-1111-1111-111111111111"))
+                .andExpect(jsonPath("$[0].anchor.x").value(52.5))
+                .andExpect(jsonPath("$[0].anchor.y").value(0.0))
+                .andExpect(jsonPath("$[0].anchor.z").value(0.0));
+    }
+
+    @Test
+    void noGoZoneConflictBlockedAndAnchored() throws Exception {
+        // 退出条件:禁行冲突(BIZ-304)被阻断并精确定位(锚点=相交段中点 0,0,0)
+        String sessionId = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        prepareManifestUri(sessionId, editorToken);
+
+        // 覆盖默认桩:worker 返回 1 个 BLOCKING issue(通道穿过禁行区)
+        var bizIssue = new MapWorkerResponse.Issue(
+                "BIZ-304", "BLOCKING", "通道穿过禁行区",
+                UUID.fromString("22222222-2222-2222-2222-222222222222"),
+                new MapWorkerResponse.Anchor(0.0, 0.0, 0.0));
+        when(mapWorkerClient.validate(any())).thenReturn(new MapWorkerResponse(
+                List.of(bizIssue),
+                new MapWorkerResponse.Summary(1, 0, Map.of("BIZ", 1))));
+
+        String runId = startValidationAndReadId(sessionId, editorToken);
+
+        // 约束 8:BLOCKING issue → 终态 BLOCKED
+        mockMvc.perform(get("/api/v1/validation-runs/{id}", runId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("BLOCKED"))
+                .andExpect(jsonPath("$.summary.blockingCount").value(1));
+
+        // issue 落库且锚点三维坐标精确(退出条件:精确定位)
+        mockMvc.perform(get("/api/v1/validation-runs/{id}/issues", runId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].code").value("BIZ-304"))
+                .andExpect(jsonPath("$[0].severity").value("BLOCKING"))
+                .andExpect(jsonPath("$[0].featureId").value("22222222-2222-2222-2222-222222222222"))
+                .andExpect(jsonPath("$[0].anchor.x").value(0.0))
+                .andExpect(jsonPath("$[0].anchor.y").value(0.0))
+                .andExpect(jsonPath("$[0].anchor.z").value(0.0));
+    }
+
+    @Test
     void validationFailsWhenWorkerCallThrows() throws Exception {
         String sessionId = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
         String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
