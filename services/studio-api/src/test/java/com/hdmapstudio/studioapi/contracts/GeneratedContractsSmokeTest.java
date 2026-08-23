@@ -4,9 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
 import com.hdmapstudio.studioapi.contracts.EditOperationInput;
+import com.hdmapstudio.studioapi.contracts.ErrorCode;
 import com.hdmapstudio.studioapi.contracts.FeatureRelation;
 import com.hdmapstudio.studioapi.contracts.MapRevision;
 import com.hdmapstudio.studioapi.contracts.SemanticFeature;
+import com.hdmapstudio.studioapi.contracts.ValidationIssue;
+import com.hdmapstudio.studioapi.contracts.ValidationIssueAnchor;
+import com.hdmapstudio.studioapi.contracts.ValidationRun;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
@@ -112,5 +116,34 @@ class GeneratedContractsSmokeTest {
 
         assertThat(manifest.getBoundingBox()).hasSize(6);
         assertThat(manifest.getPotree().getOctreeUri()).contains("octree.bin");
+    }
+
+    @Test
+    void validationSchemasAreGenerated() {
+        // M2-1:ValidationRun/ValidationIssue/ValidationIssueAnchor 三个 schema
+        // 必须由 openapi-generator 生成为顶层具名类(而非内联散落),
+        // status/severity 两个内联枚举生成为内部枚举(StatusEnum/SeverityEnum)。
+        ValidationRun run = new ValidationRun();
+        run.setStatus(ValidationRun.StatusEnum.RUNNING);
+        run.setRuleSetVersion("2026.1");
+        assertThat(run.getStatus()).isEqualTo(ValidationRun.StatusEnum.RUNNING);
+
+        ValidationIssueAnchor anchor = new ValidationIssueAnchor();
+        anchor.setX(1.0);
+        anchor.setY(2.0);
+        anchor.setZ(3.0);
+
+        ValidationIssue issue = new ValidationIssue();
+        issue.setCode("TOPO-201");
+        issue.setSeverity(ValidationIssue.SeverityEnum.BLOCKING);
+        issue.setAnchor(anchor);
+        assertThat(issue.getAnchor().getZ()).isEqualTo(3.0);
+
+        // 四个新错误码可用:VALIDATION_RUN_NOT_FOUND / VALIDATION_NOT_PASSED /
+        // BUILD_FAILED / SNAPSHOT_NOT_FOUND —— 校验模块与构建模块的门禁错误。
+        assertThat(ErrorCode.VALIDATION_RUN_NOT_FOUND).isNotNull();
+        assertThat(ErrorCode.VALIDATION_NOT_PASSED).isNotNull();
+        assertThat(ErrorCode.BUILD_FAILED).isNotNull();
+        assertThat(ErrorCode.SNAPSHOT_NOT_FOUND).isNotNull();
     }
 }
