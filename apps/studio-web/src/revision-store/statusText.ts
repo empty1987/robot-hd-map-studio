@@ -21,7 +21,7 @@ export function describeLockStatus(
       return `编辑锁:持有中(剩余 ${remainingSec}s)`;
     }
     case "conflict":
-      return "编辑锁被占用,当前为只读模式";
+      return "编辑锁被占用,当前为只读模式(正在自动等待锁释放…)";
     case "lost":
       return "编辑锁已丢失,后续修改未保存";
     default:
