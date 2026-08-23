@@ -183,6 +183,23 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
     }, delayMs);
   }
 
+  /**
+   * 浏览器 `online` 事件回调:网络恢复时,如果自动保存正卡在退避等待中且确实有
+   * 待提交的操作,不必等下一个(可能长达数十秒的)指数退避间隔——取消已排队的
+   * 定时器并立即重试一次。saveStatus 不是 retrying/error,或没有待提交操作时
+   * 什么也不做,避免产生多余请求。
+   */
+  function handleOnline() {
+    const state = get();
+    if (
+      (state.saveStatus === "retrying" || state.saveStatus === "error") &&
+      selectSubmittableOperations(state).length > 0
+    ) {
+      saveScheduler.cancel();
+      void flush();
+    }
+  }
+
   async function flush() {
     const myGeneration = generation;
     const state = get();
@@ -325,6 +342,7 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       currentSessionId = sessionId;
       networkErrorAttempt = 0;
       set(withAcquiring(get()));
+      window.addEventListener("online", handleOnline);
 
       await acquireLockAndLoadFeatures(client, sessionId, myGeneration);
     },
@@ -336,6 +354,7 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       saveScheduler.cancel();
       heartbeatScheduler.cancel();
       conflictRetryScheduler.cancel();
+      window.removeEventListener("online", handleOnline);
       const state = get();
       if (client && state.revisionId && state.lockToken && state.lockState === "held") {
         // 卸载时释放锁是尽力而为的操作,失败(网络抖动等)不需要用户感知,也不能变成

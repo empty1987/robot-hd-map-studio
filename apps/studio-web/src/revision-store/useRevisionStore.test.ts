@@ -192,6 +192,91 @@ describe("useRevisionStore", () => {
     expect(useRevisionStore.getState().lockState).toBe("conflict");
   });
 
+  it("retries immediately on the browser online event instead of waiting for the next backoff interval", async () => {
+    acquireOrRenewLock.mockResolvedValue(lockResponse);
+    submitFeatureOperations
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          code: "NETWORK_ERROR",
+          message: "网络连接失败",
+          status: null,
+          traceId: null,
+        }),
+      )
+      .mockResolvedValueOnce({ version: 1, appliedCount: 1 });
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000); // 首次提交失败,进入 retrying 状态并排队退避重试
+    });
+    expect(useRevisionStore.getState().saveStatus).toBe("retrying");
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(1);
+
+    // 网络恢复:触发 online 事件,不等下一个(远长于 5000ms 的)指数退避间隔。
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+    });
+
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(useRevisionStore.getState().pendingOperations).toEqual([]));
+    expect(useRevisionStore.getState().version).toBe(1);
+  });
+
+  it("ignores the online event when there is nothing pending to submit", async () => {
+    acquireOrRenewLock.mockResolvedValue(lockResponse);
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    expect(useRevisionStore.getState().saveStatus).toBe("idle");
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+    });
+
+    expect(submitFeatureOperations).not.toHaveBeenCalled();
+  });
+
+  it("does not react to the online event after teardown()", async () => {
+    acquireOrRenewLock.mockResolvedValue(lockResponse);
+    submitFeatureOperations.mockRejectedValue(
+      new ApiClientError({
+        code: "NETWORK_ERROR",
+        message: "网络连接失败",
+        status: null,
+        traceId: null,
+      }),
+    );
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(useRevisionStore.getState().saveStatus).toBe("retrying");
+
+    act(() => {
+      useRevisionStore.getState().teardown();
+    });
+    submitFeatureOperations.mockClear();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+    });
+    expect(submitFeatureOperations).not.toHaveBeenCalled();
+  });
+
   it("enqueueOperation schedules a flush that submits after the throttle delay", async () => {
     acquireOrRenewLock.mockResolvedValue(lockResponse);
     submitFeatureOperations.mockResolvedValue({ version: 1, appliedCount: 1 });
