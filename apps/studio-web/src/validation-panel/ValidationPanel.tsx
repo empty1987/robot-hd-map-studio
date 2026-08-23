@@ -48,7 +48,8 @@ export function ValidationPanel({ sessionId, token }: ValidationPanelProps) {
   }
 
   const hasResult = run !== undefined;
-  const submitLabel = hasResult ? "复检" : "提交校验";
+  // FAILED 态显示"重试"(spec 要求),BLOCKED/PASSED 显示"复检",未提交时"提交校验"。
+  const submitLabel = status === "FAILED" ? "重试" : hasResult ? "复检" : "提交校验";
 
   return (
     <div
@@ -94,9 +95,18 @@ export function ValidationPanel({ sessionId, token }: ValidationPanelProps) {
           )}
           {issues.length > 0 && (
             <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-              {issues.map((issue) => (
-                <IssueRow key={issue.id} issue={issue} />
-              ))}
+              {/* 客户端排序:BLOCKING 排前,WARNING 排后;同 severity 按 code 字母序。
+                  使用不可变副本 [...issues] 避免原地 mutate(useValidationIssues 返回的数组)。 */}
+              {[...issues]
+                .sort((a, b) => {
+                  if (a.severity !== b.severity) {
+                    return a.severity === "BLOCKING" ? -1 : 1;
+                  }
+                  return a.code.localeCompare(b.code);
+                })
+                .map((issue) => (
+                  <IssueRow key={issue.id} issue={issue} />
+                ))}
             </ul>
           )}
         </div>

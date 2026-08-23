@@ -90,7 +90,7 @@ describe("ValidationPanel", () => {
     });
   });
 
-  it("FAILED 时显示校验失败提示", async () => {
+  it("FAILED 时显示校验失败提示,按钮文案改为'重试'(spec 第 118 行要求)", async () => {
     resetStores();
     mockTriggerValidation.mockResolvedValue({
       id: "run-1",
@@ -102,5 +102,81 @@ describe("ValidationPanel", () => {
     screen.getByRole("button", { name: "提交校验" }).click();
 
     expect(await screen.findByText("校验失败")).toBeInTheDocument();
+    // FAILED 态按钮文案应切换为"重试"
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+  });
+
+  it("featureId 为 null 的 issue 点击后 focusTarget.featureId 为 null,不触发 selectFeature", async () => {
+    resetStores();
+    // featureId 在 JSON 序列化时为 null(contracts 允许 string | null | undefined)
+    const issue = {
+      id: "i-null",
+      validationRunId: "run-1",
+      code: "INPUT-001",
+      severity: "BLOCKING",
+      message: "坐标基准缺失",
+      featureId: null,
+      anchor: { x: 1, y: 2, z: 3 },
+    };
+    mockTriggerValidation.mockResolvedValue({
+      id: "run-1",
+      status: "BLOCKED",
+      summary: { blockingCount: 1, warningCount: 0, byLayer: { INPUT: 1 } },
+    });
+    const { listValidationIssues } = await import("../api-client/validationApi.js");
+    (listValidationIssues as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([issue]);
+
+    renderWithProviders(<ValidationPanel sessionId="s1" token="t1" />);
+    screen.getByRole("button", { name: "提交校验" }).click();
+
+    const row = await screen.findByText("INPUT-001");
+    row.click();
+
+    const target = useCameraCommandStore.getState().focusTarget;
+    // featureId 为 null 时不触发 selectFeature,focusTarget.featureId 应为 null
+    expect(target).toEqual({
+      anchor: { x: 1, y: 2, z: 3 },
+      featureId: null,
+    });
+  });
+
+  it("问题列表按 severity 排序:BLOCKING 排前,WARNING 排后", async () => {
+    resetStores();
+    // 故意把 WARNING 放在 BLOCKING 前面,验证排序后 BLOCKING 仍排前
+    const issues = [
+      {
+        id: "i-warn",
+        validationRunId: "run-1",
+        code: "GEOM-101",
+        severity: "WARNING",
+        message: "区域几何轻微自交",
+        featureId: "feature-warn",
+        anchor: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "i-block",
+        validationRunId: "run-1",
+        code: "TOPO-201",
+        severity: "BLOCKING",
+        message: "通道端点孤立",
+        featureId: "feature-block",
+        anchor: { x: 1, y: 1, z: 1 },
+      },
+    ];
+    mockTriggerValidation.mockResolvedValue({
+      id: "run-1",
+      status: "BLOCKED",
+      summary: { blockingCount: 1, warningCount: 1, byLayer: { TOPO: 1, GEOM: 1 } },
+    });
+    const { listValidationIssues } = await import("../api-client/validationApi.js");
+    (listValidationIssues as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(issues);
+
+    renderWithProviders(<ValidationPanel sessionId="s1" token="t1" />);
+    screen.getByRole("button", { name: "提交校验" }).click();
+
+    const rows = await screen.findAllByTestId("issue-row");
+    // 排序后 BLOCKING(TOPO-201)应排首位,WARNING(GEOM-101)排次位
+    expect(rows[0].textContent).toContain("TOPO-201");
+    expect(rows[1].textContent).toContain("GEOM-101");
   });
 });
