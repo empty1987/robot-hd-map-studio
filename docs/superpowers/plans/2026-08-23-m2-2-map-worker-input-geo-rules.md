@@ -465,8 +465,8 @@ def test_reverse_project_distinct_points_do_not_collapse():
 
 def test_reverse_project_x_scaled_by_cos_latitude():
     # lon 变化 = x / (111320 * cos(origin_lat));低纬度 cos 大,同样 x 产出的 lon 变化小
-    lon_low_lat, _ = reverse_project(origin_lat=10.0, origin_lon=120.0, x=1113.2, y=0.0)
-    lon_high_lat, _ = reverse_project(origin_lat=80.0, origin_lon=120.0, x=1113.2, y=0.0)
+    _, lon_low_lat = reverse_project(origin_lat=10.0, origin_lon=120.0, x=1113.2, y=0.0)
+    _, lon_high_lat = reverse_project(origin_lat=80.0, origin_lon=120.0, x=1113.2, y=0.0)
     # 高纬度 cos 小,lon 变化更大
     assert abs(lon_high_lat - 120.0) > abs(lon_low_lat - 120.0)
 ```
@@ -783,7 +783,7 @@ def test_is_self_intersecting_bowtie():
 
 
 def test_is_closed_true():
-    ring = [[0, 0, 0], [1, 0, 0], [0, 0, 0]]
+    ring = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 0, 0]]
     assert is_closed(ring) is True
 
 
@@ -815,8 +815,8 @@ def test_feature_centroid_channel():
 
 
 def test_feature_centroid_polygon():
-    # Polygon 嵌套坐标,feature_centroid 必须先取外环
-    ring = [[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 0, 0]]
+    # Polygon 嵌套坐标,feature_centroid 必须先取外环(闭合正方形,质心 (5,5))
+    ring = [[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0], [0, 0, 0]]
     f = ParsedFeature("id", "ZONE", "Polygon", [ring], {})
     cx, cy, _ = feature_centroid(f)
     assert cx == 5.0 and cy == 5.0
@@ -1244,7 +1244,11 @@ def run_geometry_rules(features: list[ParsedFeature], bbox: dict) -> list[Issue]
         # GEO-101: 顶点数(ZONE 阈值 3,其余 2)
         min_v = ZONE_MIN_VERTICES if ft == "ZONE" else CHANNEL_FACILITY_MIN_VERTICES
         if len(pts) < min_v:
-            cx, cy, cz = feature_centroid(f) if pts else (0.0, 0.0, 0.0)
+            # 锚点指向 feature 位置:点数不足时 feature_centroid 会调 shapely 构造崩溃
+            # (LineString 需≥2 点/Polygon 需≥4 点),改用可用点手算均值
+            cx = sum(p[0] for p in pts) / len(pts) if pts else 0.0
+            cy = sum(p[1] for p in pts) / len(pts) if pts else 0.0
+            cz = sum(p[2] if len(p) > 2 else 0.0 for p in pts) / len(pts) if pts else 0.0
             issues.append(Issue(
                 code="GEO-101", severity=Severity.BLOCKING,
                 message=f"{ft} 顶点数不足,至少需要 {min_v} 个",
