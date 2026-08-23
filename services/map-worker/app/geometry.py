@@ -81,8 +81,12 @@ def feature_centroid(feature: ParsedFeature) -> tuple[float, float, float]:
 
 
 def segment_midpoint(a: list, b: list) -> tuple[float, float, float]:
-    """两点的中点(用于锚点=断开处/相交段中点)。"""
-    return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 if len(a) > 2 else 0.0)
+    """两点的中点(用于锚点=断开处/相交段中点)。
+
+    Z 分量仅当两点均有 Z(len>2)时取均值,否则置 0.0——防御 a/b 维度不一致的退化输入。
+    """
+    has_z = len(a) > 2 and len(b) > 2
+    return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 if has_z else 0.0)
 
 
 def channel_endpoints(feature: ParsedFeature) -> tuple[tuple, tuple]:
