@@ -13,6 +13,7 @@ const manifest: PointCloudManifest = {
   srid: 4547,
   origin: { srid: 4547, x: 0, y: 0, z: 0 },
   boundingBox: [0, 0, 0, 100, 100, 10],
+  pointCount: 1024,
   potree: location,
   trajectory: [],
 };

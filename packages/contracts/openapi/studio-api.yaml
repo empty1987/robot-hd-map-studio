@@ -374,6 +374,84 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /map-sessions/{sessionId}/revision/validate:
+    post:
+      operationId: startValidation
+      summary: 冻结当前草稿快照并创建校验运行
+      security:
+        - bearerAuth: [MAP_EDITOR]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: 校验运行已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /validation-runs/{validationRunId}:
+    get:
+      operationId: getValidationRun
+      summary: 读取校验运行状态与摘要
+      security:
+        - bearerAuth: [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - name: validationRunId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 校验运行详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /validation-runs/{validationRunId}/issues:
+    get:
+      operationId: listValidationIssues
+      summary: 列出校验运行的全部问题
+      security:
+        - bearerAuth: [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - name: validationRunId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 问题列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationIssue"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -479,6 +557,10 @@ components:
         - FEATURE_VALIDATION_ERROR
         - FEATURE_CONFLICT
         - VALIDATION_ERROR
+        - VALIDATION_RUN_NOT_FOUND
+        - VALIDATION_NOT_PASSED
+        - BUILD_FAILED
+        - SNAPSHOT_NOT_FOUND
         - INTERNAL_ERROR
 
     ApiError:
@@ -829,3 +911,97 @@ components:
           type: string
           format: date-time
           readOnly: true
+
+    ValidationSummary:
+      type: object
+      required: [blockingCount, warningCount, byLayer]
+      properties:
+        blockingCount:
+          type: integer
+          format: int32
+        warningCount:
+          type: integer
+          format: int32
+        byLayer:
+          type: object
+          description: 各规则层的问题数,键为层前缀(INPUT/GEO/TOPO/BIZ/LL2)
+          additionalProperties:
+            type: integer
+            format: int32
+
+    ValidationRun:
+      type: object
+      required: [id, revisionId, snapshotHash, ruleSetVersion, status, startedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        revisionId:
+          type: string
+          format: uuid
+        snapshotHash:
+          type: string
+          description: 冻结快照的 sha256,哈希链的一环
+        ruleSetVersion:
+          type: string
+          description: 规则集版本,规则变更可追溯
+        status:
+          type: string
+          enum: [RUNNING, PASSED, BLOCKED, FAILED]
+          description: >
+            RUNNING=运行中;PASSED=规则跑完无阻塞项;BLOCKED=规则跑完有阻塞项(业务结论);
+            FAILED=校验运行本身出错(系统故障,与 BLOCKED 语义不同)
+        startedAt:
+          type: string
+          format: date-time
+          readOnly: true
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+        summary:
+          $ref: "#/components/schemas/ValidationSummary"
+
+    ValidationIssueAnchor:
+      type: object
+      required: [x, y, z]
+      description: 问题的三维锚点,前端相机飞行目标
+      properties:
+        x:
+          type: number
+          format: double
+        y:
+          type: number
+          format: double
+        z:
+          type: number
+          format: double
+
+    ValidationIssue:
+      type: object
+      required: [id, validationRunId, code, severity, message, anchor]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        validationRunId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          description: 规则码,如 TOPO-201
+        severity:
+          type: string
+          enum: [BLOCKING, WARNING]
+        message:
+          type: string
+        featureId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 可选——跨对象问题(如 INPUT-001)无此字段
+        anchor:
+          $ref: "#/components/schemas/ValidationIssueAnchor"

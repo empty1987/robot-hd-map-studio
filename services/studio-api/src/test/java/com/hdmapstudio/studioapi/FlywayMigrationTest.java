@@ -14,7 +14,7 @@ import org.springframework.test.context.ContextConfiguration;
  *
  * <p>通过 Testcontainers 启动 PostGIS 容器,Spring Boot 启动时自动执行
  * classpath:db/migration 下的 Flyway 迁移脚本,本测试断言迁移完成后
- * map_project / map_session / point_cloud_asset 三张表确实存在。
+ * 各里程碑创建的表确实存在。
  */
 @SpringBootTest
 @ContextConfiguration(initializers = PostgresTestContainerConfig.class)
@@ -42,6 +42,27 @@ class FlywayMigrationTest {
                             "edit_operation",
                             "semantic_feature",
                             "feature_relation");
+        }
+    }
+
+    /**
+     * V4 迁移断言:revision_snapshot / validation_run / validation_issue 三张表存在。
+     *
+     * <p>map_package 表推迟到 M2-6 创建,本片不创建——会是一张无代码写入的空表。
+     */
+    @Test
+    void v4CreatesValidationTables() throws Exception {
+        try (var connection = dataSource.getConnection();
+                var statement = connection.createStatement();
+                var resultSet = statement.executeQuery(
+                        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")) {
+            var tableNames = new java.util.HashSet<String>();
+            while (resultSet.next()) {
+                tableNames.add(resultSet.getString("table_name"));
+            }
+            assertThat(tableNames)
+                    .contains("revision_snapshot", "validation_run", "validation_issue")
+                    .doesNotContain("map_package");
         }
     }
 }

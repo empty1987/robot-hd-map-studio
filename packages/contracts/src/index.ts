@@ -29,3 +29,7 @@ export type SubmitOperationsResponse =
   components["schemas"]["SubmitOperationsResponse"];
 export type SemanticFeature = components["schemas"]["SemanticFeature"];
 export type FeatureRelation = components["schemas"]["FeatureRelation"];
+export type ValidationSummary = components["schemas"]["ValidationSummary"];
+export type ValidationRun = components["schemas"]["ValidationRun"];
+export type ValidationIssueAnchor = components["schemas"]["ValidationIssueAnchor"];
+export type ValidationIssue = components["schemas"]["ValidationIssue"];
