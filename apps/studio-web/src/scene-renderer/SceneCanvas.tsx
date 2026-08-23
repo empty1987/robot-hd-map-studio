@@ -14,7 +14,13 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Potree, PointColorType, type PointCloudOctree } from "@pnext/three-loader";
 import type { PointCloudManifest } from "@hdmap/contracts";
-import { computeFrontView, computeTopView, computeTrajectoryFocusView } from "./cameraControls.js";
+import {
+  computeAnchorFocusView,
+  computeFrontView,
+  computeTopView,
+  computeTrajectoryFocusView,
+} from "./cameraControls.js";
+import { useCameraCommandStore } from "./useCameraCommandStore.js";
 import { buildTrajectoryLine, trajectoryPositions } from "./TrajectoryLine.js";
 import { buildWaypointMarker } from "./WaypointMarker.js";
 import { buildChannelDraftPreview, buildChannelMarker } from "./ChannelMarker.js";
@@ -100,6 +106,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   const pointCloudRef = useRef<PointCloudOctree | null>(null);
   /** manifest.rawPointsUri 存在时的整体加载路径,见 loadFlatPointCloud.ts。 */
   const flatPointCloudRef = useRef<Points | null>(null);
+  /** 把主 useEffect 闭包内的 applyView 暴露给订阅 cameraCommandStore 的 useEffect。 */
+  const applyViewRef = useRef<((view: View) => void) | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -243,6 +251,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       controls.target.set(view.target.x, view.target.y, view.target.z);
       controls.update();
     }
+    applyViewRef.current = applyView;
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Home") {
@@ -533,6 +542,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     window.addEventListener("resize", handleResize);
 
     return () => {
+      applyViewRef.current = null;
       disposed = true;
       cancelAnimationFrame(frameId);
       window.removeEventListener("resize", handleResize);
@@ -598,6 +608,29 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       }
     }
   }, [features, selectedFeatureId]);
+
+  // 相机聚焦命令:validation-panel 点击问题项 → focusOn → 这里消费。
+  // applyView 是主 useEffect 闭包内的函数,通过 applyViewRef 跨 effect 传递。
+  // 瞬切(无飞行动画):直接设 camera.position/controls.target,OrbitControls
+  // damping 提供轻微平滑(M2-4 设计决策 D3)。
+  const focusTarget = useCameraCommandStore((state) => state.focusTarget);
+  const clearFocusTarget = useCameraCommandStore((state) => state.clear);
+  useEffect(() => {
+    if (!focusTarget) {
+      return;
+    }
+    const applyView = applyViewRef.current;
+    if (!applyView) {
+      return;
+    }
+    const view = computeAnchorFocusView(focusTarget.anchor);
+    applyView(view);
+    // featureId 非空时复用 toolStore 的高亮机制(选中对象 → marker 重建换色)
+    if (focusTarget.featureId) {
+      useToolStore.getState().selectFeature(focusTarget.featureId);
+    }
+    clearFocusTarget();
+  }, [focusTarget, clearFocusTarget]);
 
   // 绘制中的 CHANNEL 预览用独立的 group(channelDraftGroupRef,见上方主 useEffect
   // 新增的场景搭建代码),不混进 markerGroup——markerGroup 只承载"已确认对象",
