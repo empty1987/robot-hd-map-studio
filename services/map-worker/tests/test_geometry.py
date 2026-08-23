@@ -2,6 +2,8 @@
 from app.geometry import (
     points_of, length_m, is_self_intersecting, is_closed, has_adjacent_duplicates,
     is_within_bbox, feature_centroid, segment_midpoint,
+    channel_endpoints, endpoint_distance, nearest_channel_distance,
+    segment_intersects_zone,
 )
 from app.features import ParsedFeature
 
@@ -86,3 +88,43 @@ def test_feature_centroid_polygon():
 
 def test_segment_midpoint():
     assert segment_midpoint([0, 0, 0], [4, 0, 2]) == (2.0, 0.0, 1.0)
+
+
+def test_channel_endpoints_returns_first_and_last():
+    ch = ParsedFeature("f1", "CHANNEL", "LineString",
+                      [[0, 0, 0], [5, 5, 0], [10, 0, 0]], {})
+    first, last = channel_endpoints(ch)
+    assert first == (0, 0, 0)
+    assert last == (10, 0, 0)
+
+
+def test_endpoint_distance_xy():
+    assert endpoint_distance((0, 0, 0), (3, 4, 0)) == 5.0  # 3-4-5
+
+
+def test_nearest_channel_distance_point_on_line():
+    ch = ParsedFeature("c1", "CHANNEL", "LineString", [[0, 0, 0], [10, 0, 0]], {})
+    d = nearest_channel_distance((5, 0, 0), [ch])
+    assert d == 0.0
+
+
+def test_nearest_channel_distance_point_off_line():
+    ch = ParsedFeature("c1", "CHANNEL", "LineString", [[0, 0, 0], [10, 0, 0]], {})
+    d = nearest_channel_distance((5, 3, 0), [ch])
+    assert d == 3.0
+
+
+def test_nearest_channel_distance_no_channels():
+    assert nearest_channel_distance((5, 5, 0), []) == float("inf")
+
+
+def test_segment_intersects_zone_crossing():
+    ch_coords = [[0, -5, 0], [0, 5, 0]]  # 穿过正方形禁行区
+    zone_ring = [[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0], [-2, -2, 0]]
+    assert segment_intersects_zone(ch_coords, zone_ring) is True
+
+
+def test_segment_intersects_zone_outside():
+    ch_coords = [[10, 10, 0], [20, 10, 0]]  # 在禁行区外
+    zone_ring = [[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0], [-2, -2, 0]]
+    assert segment_intersects_zone(ch_coords, zone_ring) is False
