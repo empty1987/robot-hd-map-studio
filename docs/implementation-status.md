@@ -19,7 +19,8 @@
 | M1-3 子阶段 B(第二片:DOCK) | 停靠点编辑工具(单击贴地落点、属性表单含定位锚点标记、选中/编辑/删除)、FeatureFormShell 表单外壳提取 | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,199 Vitest + 3 个真实全栈 e2e 通过;整分支评审 2 项 Important 已修复,其余延期到 FACILITY 切片前处理) |
 | M1-3 子阶段 B(第三片:FACILITY) | 设施线编辑工具(停止线/减速带/门禁线,连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(11 个提交,后端/契约/revision-store 零改动,246 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Critical + 2 项 Important 已修复,见下方章节) |
 | M1-3 子阶段 B(第四片:ZONE) | 区域编辑工具(禁行区/限速区/减速区/电子围栏,>=3 点多边形闭合、双击结束、属性表单、选中/编辑/删除)——ADR-0001 第 6 节的 Lanelet2 语义映射决策仍未解决,M1 阶段只做几何草绘层面的通用区域捕获,不在前端耦合任何业务语义,已经整分支评审确认 | ✅ 完成(10 个提交,无独立设计规格/实施计划文档,后端/契约/revision-store 零改动,246 Vitest + 3 个真实全栈 e2e 通过;整分支评审见 FACILITY 章节,FACILITY/ZONE 是同一次评审一并处理) |
-| M1-3 子阶段 B(关系连接)、子阶段 C、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、锁冲突/断网健壮性的真实 e2e 验证、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
+| M1-3 子阶段 C(第一片:锁冲突/断网健壮性) | 锁冲突自动轮询重试、断网恢复 online 事件立即重试、真实双窗口/断网 e2e 验证 | ✅ 完成(6 个提交 SDD,后端/契约零改动,256 Vitest + 2 个真实双窗口/断网 e2e 通过;整分支评审待执行) |
+| M1-3 子阶段 B(关系连接)、子阶段 C 后续、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -542,6 +543,45 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `finalize*DraftPoints`(`toolStore.ts`/`facilityOperations.ts`/`zoneOperations.ts`)现在统一用"持续剥离末尾连续重复坐标"处理双击收尾,不是"只砍最后一个"——如果关系连接或后续对象类型需要新的多点绘制手势,复用这个模式而不是原样照搬旧的 `slice(0, -1)`。
 - `disposeGroupChildren(group)`(`scene-renderer/disposeGroupChildren.ts`)是清空/重建任意 three.js `Group` 前的固定前置步骤——新增 marker 类型或新的场景 group 时,在 `group.clear()` 之前调用它,不要重新发明一遍手动 dispose 逻辑。
 - `SceneCanvas.tsx` 的 `handleClick` 现在内置了基于 `mousedown` 位移的拖拽/点击区分——任何新增的 `create-xxx` 绘制模式分支都会自动受益于这个判定,不需要各自实现。
+
+## M1-3 子阶段 C(第一片):锁冲突 / 断网健壮性收尾
+
+**范围**:M1 退出条件"锁冲突和断网待提交队列可正确处理"此前只有 mock 级别单元测试覆盖,没有真实浏览器/真实双开窗口/真实断网的端到端验证。本片补上这两半条退出条件的自动化恢复能力 + 真实 e2e 证据,不涉及撤销/重做、快捷键、图层面板(各自独立后续切片)。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m1-3c-lock-network-resilience-design.md](superpowers/specs/2026-08-23-m1-3c-lock-network-resilience-design.md) / [docs/superpowers/plans/2026-08-23-m1-3c-lock-network-resilience.md](superpowers/plans/2026-08-23-m1-3c-lock-network-resilience.md)。
+
+**提交范围**: `6278f30..c0d3dbb`(6 次提交,8 个文件,434 次插入)
+**分支**: `m1-2-feature-module`
+
+### 产出物
+
+- **锁冲突自动轮询重试**(`5cc4bbc` + `3c34836`):`initialize()` 首次取锁遇到 `LOCK_CONFLICT`(`lockState="conflict"`)时,新增固定 5s 间隔后台轮询(`conflictRetryScheduler` + `scheduleConflictRetry()` + `retryAcquireLock()`),直到取锁成功转 `"held"` 或页面关闭(`teardown()` 清理),不再要求用户手动刷新。`retryAcquireLock()` 受 `generation` 世代计数器保护,模式与 `renewLock()` 一致。Task 1 评审发现 `initialize()` 与 `retryAcquireLock()` 的取锁+加载逻辑重复,抽出私有 `acquireLockAndLoadFeatures()` 共享函数消除重复(`3c34836`),保留了行为不对称性(initialize 重新抛出非 `ApiClientError`,retryAcquireLock 吞掉+重新调度)。
+- **断网恢复 online 事件立即重试**(`74d56c0`):`saveStatus` 处于 `"retrying"`/`"error"` 且有待提交操作时,监听 `window` 的 `online` 事件(`handleOnline()`),一旦触发就取消当前退避定时器、立即 `flush()`,不等下一个指数退避间隔。监听器在 `initialize()` 注册、`teardown()` 移除,与 `keydown`/`resize` 监听器同生命周期管理模式。
+- **锁冲突文案改为进行时表述**(`e43fb00`):`describeLockStatus` 的 `"conflict"` 分支文案从"编辑锁被占用,当前为只读模式"改为"编辑锁被占用,当前为只读模式(正在自动等待锁释放…)",体现后台正在自动重试,而不是让用户以为页面卡死需要手动刷新。
+- **双窗口锁冲突 e2e**(`333f047`):两个独立 `browserContext` 分别 `goto` 同一 `sessionId`(使用不同 JWT 主体 `viewerTokenA`/`viewerTokenB`),验证窗口 B 的 `edit-lock-status` 显示只读/等待文案、`tool-bar` 不可见;关闭窗口 A 的页面后(心跳停止 → 45s TTL 过期),窗口 B 在 5s 轮询间隔内自动恢复为"持有中"、`tool-bar` 出现。另含一个只读状态下 tool-bar 保持隐藏的用例。
+- **断网重放 e2e**(`c0d3dbb`):`context.setOffline(true)` 断网后创建 WAYPOINT(提交失败进入 `retrying`,断言 `save-status` 显示"网络连接失败"),`context.setOffline(false)` 恢复网络后,断言在 5s 内 `save-status` 变为"已保存"(证明是 online 事件触发的立即重试,不是恰好等到了下一个指数退避间隔);`page.reload()` 后断言对象仍在(不丢失、不重复提交)。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 42 test files,**256 tests,0 failures**(在子阶段 B 收尾 250 的基础上新增 6 个单元测试:锁冲突轮询重试序列、teardown 取消轮询、online 事件立即重试、online 事件无待提交操作时空转、generation 世代保护×2)
+- `pnpm --filter studio-web run typecheck` → 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright)→ 新增 2 个用例(`lock-conflict` 双窗口自动恢复 ~48s + 只读状态隐藏 tool-bar ~9s;`network-resilience` 断网重放 ~8s),连同既有用例全部通过
+
+### 生产缺口(已确认,本片未修复)
+
+**关闭标签页时不释放编辑锁**——`App.tsx` 没有 `beforeunload`/`pagehide` 处理程序,关闭标签页不会触发 `teardown()`/`releaseLock()`。锁依赖服务端 45s TTL 过期后才释放(心跳停止 → TTL 到期 → 另一窗口的 5s 轮询恢复取锁)。设计规格的数据流假设("用户关闭页面/离开会话 → teardown() → releaseLock()")与生产代码不一致。未在本片修复的原因:`sendBeacon` 不能携带 `X-Lock-Token` 请求头(`releaseLock` 端点要求该头,见 `RevisionController.java:51-57`);`fetch(..., {keepalive:true})` 可以携带但跨浏览器可靠性需要独立设计决策,超出本片范围。这是一个真实的生产缺口,需要后续切片专门处理。
+
+### Deferred 项(整分支评审待执行,以下为任务级评审已搁置的 Minor)
+
+1. `network-resilience.spec.ts:35` — `const canvas` 在 `:27` 处 `getByTestId("scene-canvas")` 断言可见后重新声明,轻微重复,非阻塞。
+2. `lock-conflict.spec.ts` 恢复测试有一条断言未加显式 `timeout`(其他同测试内的断言都有),依赖 Playwright 默认超时,非阻塞。
+3. Task 1 评审记录的 `initialize()` 非 `ApiClientError` rethrow 路径(`useRevisionStore.ts:119→329`)无直接单元测试断言 promise rejects——预存缺口,非本片引入。
+
+### 交接契约(后续切片固定接口)
+
+- `conflictRetryScheduler`/`scheduleConflictRetry`/`handleOnline` 建立的"后台自动恢复 + 世代计数器保护"模式,是后续任何需要"暂时失败、条件满足后自动恢复"场景的固定参照实现,不要重新发明一套定时器管理方式。
+- `LOCK_CONFLICT_RETRY_INTERVAL_MS = 5000`(`scheduler.ts`)与 `LOCK_HEARTBEAT_INTERVAL_MS = 15000` 同量级;`LOCK_TTL = 45s`(`RevisionService.java:47`)是关闭标签页后锁的过期窗口。
+- 后端锁以 JWT 主体(`authentication.getName()`)为键,不同浏览器窗口需要不同令牌才能真正冲突——双窗口测试用 `viewerTokenA`/`viewerTokenB`(不同 JWT 主体)。
 
 ## 启动方式
 
