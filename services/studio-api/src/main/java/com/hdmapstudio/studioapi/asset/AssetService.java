@@ -150,6 +150,17 @@ public class AssetService {
                         "点云资产不存在: " + assetId));
     }
 
+    /**
+     * 按 ID 读取点云资产(契约模型)。
+     *
+     * <p>与包级可见的 {@link #findByIdOrThrow(UUID)} 的区别:那个返回实体、供本包内部
+     * 使用;这个返回契约模型、供跨包调用方(M2 ValidationModule 冻结快照时需要
+     * sha256 与坐标基准)使用,避免调用方直连 repository 绕过 Service 单入口约定。
+     */
+    public PointCloudAsset getAssetOrThrow(UUID assetId) {
+        return toApiModel(findByIdOrThrow(assetId));
+    }
+
     /** 实体 → contracts PointCloudAsset 模型。时间从 Instant 转 OffsetDateTime(UTC)。 */
     private PointCloudAsset toApiModel(PointCloudAssetEntity entity) {
         PointCloudAsset model = new PointCloudAsset();

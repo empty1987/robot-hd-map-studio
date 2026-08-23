@@ -275,6 +275,23 @@ public class RevisionService {
                         .orElseThrow(() -> revisionNotFound(revisionId)));
     }
 
+    /**
+     * 按会话 id 读取草稿实体(只读,不加行锁)。
+     *
+     * <p>与 {@link #getRevisionOrThrow(UUID)} 的区别:那个按草稿 id 查、返回契约模型;
+     * 这个按会话 id 查、返回实体,供同进程内的其他 Service(M2 ValidationModule)
+     * 拿 revisionId 与 version。只读路径不需要 FOR UPDATE 行锁。
+     */
+    @Transactional(readOnly = true)
+    public MapRevisionEntity getRevisionEntityBySessionOrThrow(UUID sessionId) {
+        return revisionRepository
+                .findBySessionId(sessionId)
+                .orElseThrow(() -> new ApiException(
+                        ErrorCode.REVISION_NOT_FOUND,
+                        HttpStatus.NOT_FOUND,
+                        "会话尚未创建草稿"));
+    }
+
     /** 实体 → contracts MapRevision 模型。lockExpiresAt 为 null 时保持 null,不做兜底值。 */
     private MapRevision toApiModel(MapRevisionEntity entity) {
         MapRevision model = new MapRevision();
