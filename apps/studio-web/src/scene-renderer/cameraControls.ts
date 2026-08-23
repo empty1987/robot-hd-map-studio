@@ -124,3 +124,26 @@ export function computeTrajectoryFocusView(
 
   return computeResetView(box);
 }
+
+/**
+ * 聚焦单个三维锚点(校验问题"点击定位"用):把锚点当作只有一个点的"轨迹",
+ * 复用 computeTrajectoryFocusView 的 Box3 取景——单点时 Box3 退化为零体积点,
+ * fitViewAlongDirection 内部 boundingRadius 下限 1 保证相机退到合理距离,
+ * 不会贴到目标点上。
+ *
+ * 用结构类型 {x,y,z} 而非直接依赖 contracts 的 ValidationIssueAnchor,
+ * 让 cameraControls 保持只依赖 three.js,不耦合契约层。
+ */
+export function computeAnchorFocusView(anchor: {
+  x: number;
+  y: number;
+  z: number;
+}): CameraView {
+  const view = computeTrajectoryFocusView([[anchor.x, anchor.y, anchor.z]]);
+  // 单点输入非空,computeTrajectoryFocusView 仅对空数组返回 null。
+  // 防御性兜底:理论上不到达,保持返回类型非空。
+  if (!view) {
+    throw new Error("computeAnchorFocusView: 单点输入不应产生 null 视角");
+  }
+  return view;
+}
