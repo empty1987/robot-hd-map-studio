@@ -17,7 +17,9 @@
 | M1-3 子阶段 A | 编辑地基 + WAYPOINT 端到端打通(前端) | ✅ 完成(9 个任务 SDD + 1 轮整分支修复,136 Vitest + 6 相关 e2e 通过) |
 | M1-3 子阶段 B(第一片:CHANNEL) | 巡逻通道编辑工具(连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,177 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Important 已修复,其余延期到下一切片前处理) |
 | M1-3 子阶段 B(第二片:DOCK) | 停靠点编辑工具(单击贴地落点、属性表单含定位锚点标记、选中/编辑/删除)、FeatureFormShell 表单外壳提取 | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,199 Vitest + 3 个真实全栈 e2e 通过;整分支评审 2 项 Important 已修复,其余延期到 FACILITY 切片前处理) |
-| M1-3 子阶段 B(剩余:ZONE/FACILITY/关系连接)、子阶段 C、M1-4 | ZONE(阻塞待产品决策,见 ADR-0001 第 6 节)/FACILITY 工具、关系连接、锁冲突/断网健壮性收尾 | 🔒 锁定(子阶段 B 第二片完成后启动) |
+| M1-3 子阶段 B(第三片:FACILITY) | 设施线编辑工具(停止线/减速带/门禁线,连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(11 个提交,后端/契约/revision-store 零改动,246 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Critical + 2 项 Important 已修复,见下方章节) |
+| M1-3 子阶段 B(第四片:ZONE) | 区域编辑工具(禁行区/限速区/减速区/电子围栏,>=3 点多边形闭合、双击结束、属性表单、选中/编辑/删除)——ADR-0001 第 6 节的 Lanelet2 语义映射决策仍未解决,M1 阶段只做几何草绘层面的通用区域捕获,不在前端耦合任何业务语义,已经整分支评审确认 | ✅ 完成(10 个提交,无独立设计规格/实施计划文档,后端/契约/revision-store 零改动,246 Vitest + 3 个真实全栈 e2e 通过;整分支评审见 FACILITY 章节,FACILITY/ZONE 是同一次评审一并处理) |
+| M1-3 子阶段 B(关系连接)、子阶段 C、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、锁冲突/断网健壮性的真实 e2e 验证、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
 | M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
@@ -495,6 +497,51 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `FeatureFormShell.tsx`(`{testId,mode,validationError,errorMessage,onSubmit,onCancel,onDelete,children}`)是 ZONE/FACILITY 的固定接口——新表单组件直接建在这个外壳上,不要再各自实现一遍提交/取消/删除二次确认/双 alert。
 - `startDockDraft`/`startWaypointDraft` 这类单点类对象的 store action 保持独立而非合并成通用 `startPointDraft(featureType,...)`——`PendingDraft` 判别联合的清晰性优先于省一个函数,这个取舍在两个同构 action 时就已经做过一次决定,FACILITY(折线类)不受影响,但如果后续还有第三个单点类对象,应该重新评估这个取舍是否仍然成立。
 - **FACILITY 切片的实施计划必须包含一个显式的"更新 `docs/implementation-status.md`"任务**——这是 CHANNEL、DOCK 两个切片各自的整分支评审都点出的同一个缺口,不能再指望"评审时顺手记得改"。
+
+## M1-3 子阶段 B(第三片):FACILITY 编辑工具
+
+**范围**:设施线(`FACILITY`:停止线/减速带/门禁线)编辑工具——连续贴地落点、双击结束绘制、属性表单(设施类型/风险等级)、折线 marker 渲染与选中、编辑、删除。与 CHANNEL 同属 LineString 折线族,交互完全同构(复用同一套贴地拾取 + `confident` 判定),draft action 按 CHANNEL 稳定性隔离原则各自独立实现,不合并。后端 `FeatureStructuralValidator`、契约、`revision-store` **零改动**。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-22-m1-3b-facility-design.md](superpowers/specs/2026-08-22-m1-3b-facility-design.md) / [docs/superpowers/plans/2026-08-22-m1-3b-facility.md](superpowers/plans/2026-08-22-m1-3b-facility.md)。
+
+### 测试结果
+
+- 新增 3 个 FACILITY e2e 用例(创建持久化+刷新后仍在、点数不足阻塞、MAP_REVIEWER 只读),连同后续 ZONE 切片一并计入下方合并统计。
+
+## M1-3 子阶段 B(第四片):ZONE 编辑工具
+
+**范围**:区域(`ZONE`:禁行区/限速区/减速区/电子围栏)编辑工具——>=3 点连续贴地落点、双击结束并自动闭合多边形、属性表单(区域类型/启用/限速)、Polygon marker 渲染(半透明填充面 + 闭合边线)与选中、编辑、删除。与 CHANNEL/FACILITY 同属多点绘制族,交互同构但多一步闭合逻辑。无独立设计规格/实施计划文档(直接在 FACILITY 已确立的模式上实现)。后端 `FeatureStructuralValidator`、契约、`revision-store` **零改动**。
+
+**ADR-0001 第 6 节记录的产品决策仍未解决**:禁行区/电子围栏这类约束在 Lanelet2 里怎么建模(是否需要编入 `.osm` 本身、走 `Area` 图元的 hole 机制,还是喂给团队自研规划算法的旁路文件),取决于"Autoware 自带规划模块与自研算法的分工边界"这个尚待用户给出的问题,与 ZONE 本身的几何编辑能力无关——**M1 阶段的 ZONE 只做几何草绘层面的通用区域捕获,不在前端耦合任何业务语义**(`zoneType` 只是展示用枚举标签,不参与任何渲染/校验分支)。整分支评审专门核查过这一点,确认没有违反。
+
+### 测试结果(FACILITY + ZONE 合并统计,ZONE 是两片中最后完成的)
+
+- `pnpm --filter studio-web run test` → 42 test files,**250 tests,0 failures**(含本次整分支评审修复新增的 4 个 `disposeGroupChildren` 测试)
+- `pnpm --filter studio-web run typecheck` → 0 errors
+- `pnpm --filter studio-web run build` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright,非无头模拟)→ FACILITY/ZONE 各 3 个用例(创建持久化+刷新后仍在、点数不足阻塞、MAP_REVIEWER 只读)+ WAYPOINT/CHANNEL/DOCK 既有用例共 15 个全部通过,连跑两次稳定
+
+### 整分支评审发现、已修复(FACILITY + ZONE 是同一次整分支评审一并处理,提交范围 `c214723..7d6645b`)
+
+- **Critical:`finalizeChannelDraftPoints`/`finalizeFacilityDraftPoints`/`finalizeZoneDraftPoints` 假设"双击只比单击多派发一次 click",双击收尾在真实浏览器里 100% 残留重复顶点**——用独立 Playwright 实验实测证实 dblclick 本身会触发 2 次 click(不是 1 次)。真实的"单击占位 + 双击收尾"手势会让累计数组末尾出现 2~3 个重复坐标,原先的 `points.slice(0, -1)` 只砍一刀,CHANNEL/FACILITY 因此提交出一段零长度线段,ZONE 更严重——多边形外环中间嵌入一条退化的零长度边。后端 `FeatureStructuralValidator` 不校验相邻坐标是否重复,这类脏数据会被静默接受并落库。这个问题在 CHANNEL 切片就已存在(此前的 Deferred 记录把它描述得偏轻,当作"边界情况"),FACILITY/ZONE 把同一有缺陷的模式机械复制了一遍,ZONE 上的表现比 CHANNEL/FACILITY 更差。**修复**:三处 `finalize*DraftPoints` 改为"持续剥离末尾连续重复坐标"取代"只砍最后一个"；三处单元测试原先都是手工构造"只多 1 个重复点"的假数据,改用真实点击语义构造输入；三个 e2e "创建持久化"用例新增对实际提交 geometry 坐标数组长度的断言,并用 `git stash` 反证验证过:回退到旧逻辑后这三条新断言确实会失败(真实捕获到提交了 3/3/5 个点而不是期望的 2/2/4 个点)。
+- **Important:OrbitControls 左键拖拽旋转相机结束后浏览器仍会派发一次原生 click,在多点绘制模式下插入误触顶点**——这是 CHANNEL 切片就记录、并被明确标注"优先级已提升为 ZONE 切片开始前处理"的问题,ZONE 落地时未处理。**修复**:`SceneCanvas.tsx` 的 `handleClick` 新增基于 `mousedown`→`click` 像素位移的拖拽判定,超过阈值(5px)视为拖拽手势,不当作绘制点击。
+- **Important:marker/绘制中预览 `group.clear()` 只摘除场景图节点,不 `dispose()` 底层 `BufferGeometry`/`Material`,ZONE 的填充面(`ShapeGeometry`+`Mesh`)让泄漏速率显著提高**——`markerGroup` 的 `useEffect` 依赖 `selectedFeatureId`,意味着每次点选切换任意对象都会对全部已有 feature 重建一遍全部 marker。这是 WAYPOINT 时代就存在、CHANNEL 切片已记录的问题,ZONE 引入的填充面材质让影响面进一步扩大。**修复**:新增 `disposeGroupChildren.ts`(递归 `traverse` 处理嵌套 Group,如 `ZoneMarker` 的填充面+边线两层结构),在四处 marker/绘制中预览 group 的 `clear()` 前调用,并在组件卸载 `cleanup` 里补一次(此前完全没有处理,最后一批 marker 会在组件卸载时永久泄漏)。
+- **ZONE 业务语义中立性核查:通过**——审查了 `zoneOperations.ts`/`ZoneForm.tsx`/`ZoneMarker.ts`/`FeatureInspectorPanel.tsx` 的 ZONE 分支,未发现任何基于 `zoneType`(如 `NO_GO_ZONE`)的条件分支、渲染差异或校验差异,`zoneType`/`speedLimitKph`/`enabled` 均为原样透传的展示属性。M1 阶段约束未被违反。
+
+### Deferred 项(整分支评审裁定,推迟到关系连接切片开始前处理)
+
+延续 DOCK 切片记录的第 3/5/6 项(geometry 运行时形状防御缺失、`ChannelForm.tsx`/`WaypointForm.tsx`/`DockForm.tsx` 对 `errorMessage` prop 注释状态不一致、`WaypointMarker.ts` 航向圆锥旋转公式与注释矛盾)仍未处理,FACILITY/ZONE 没有让它们变得更紧迫,继续推迟。第 1 项(`SceneCanvas.tsx` 的 `handleClick` 重复的贴地拾取+失败处理代码)本次从三段变成五段(`create-waypoint`/`create-channel`/`create-dock`/`create-facility`/`create-zone`),影响面持续扩大,建议在关系连接切片前抽取 `pickConfidentGroundOrReport(event): GroundPosition | null`。第 4 项(OrbitControls 拖拽误触顶点)、DOCK 记录的 GPU 资源释放遗留项已在本次修复,从待办列表移除。新增:
+
+1. **`buildZoneMarker`/`buildFacilityMarker` 对 `feature.geometry`/`feature.properties` 的 `as unknown as XxxGeometry` 解构没有运行时形状校验**——与上述 geometry 防御缺失是同一类问题的第 4/5 份拷贝(线性叠加,不是本次放大),但当前已有 5 种对象类型共享同一个 marker 重建 `useEffect`,一条脏数据能让全部 marker 一起从画布消失,风险面已经不小,建议下一次专门治理 marker 层时优先处理。
+2. **FACILITY/ZONE 的 `UPDATE_FEATURE` 提交路径(`FeatureInspectorPanel.tsx` 对 `geometry.coordinates` 的解构重组)缺提交断言测试**——与 CHANNEL/DOCK 已记录的同类缺口一致,只测试了"编辑表单初始值正确回填",没有测试"提交后 enqueue 的 payload 坐标是否正确"。
+3. **`cancelFacilityDraft`/`cancelZoneDraft` 与既有的 `cancelChannelDraft` 一样不清空 `pickError`**——是同一模式的第 2/3 份拷贝,严重度未随本次改动提升,继续留在 Deferred。
+
+### 交接契约(关系连接切片固定接口,延续子阶段 A/B 已确立的部分)
+
+- `finalize*DraftPoints`(`toolStore.ts`/`facilityOperations.ts`/`zoneOperations.ts`)现在统一用"持续剥离末尾连续重复坐标"处理双击收尾,不是"只砍最后一个"——如果关系连接或后续对象类型需要新的多点绘制手势,复用这个模式而不是原样照搬旧的 `slice(0, -1)`。
+- `disposeGroupChildren(group)`(`scene-renderer/disposeGroupChildren.ts`)是清空/重建任意 three.js `Group` 前的固定前置步骤——新增 marker 类型或新的场景 group 时,在 `group.clear()` 之前调用它,不要重新发明一遍手动 dispose 逻辑。
+- `SceneCanvas.tsx` 的 `handleClick` 现在内置了基于 `mousedown` 位移的拖拽/点击区分——任何新增的 `create-xxx` 绘制模式分支都会自动受益于这个判定,不需要各自实现。
 
 ## 启动方式
 
