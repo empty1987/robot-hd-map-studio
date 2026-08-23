@@ -21,6 +21,7 @@ import { buildChannelDraftPreview, buildChannelMarker } from "./ChannelMarker.js
 import { buildFacilityDraftPreview, buildFacilityMarker } from "./FacilityMarker.js";
 import { buildZoneDraftPreview, buildZoneMarker } from "./ZoneMarker.js";
 import { buildDockMarker } from "./DockMarker.js";
+import { disposeGroupChildren } from "./disposeGroupChildren.js";
 import { rayFromClientPoint } from "./pickRay.js";
 import { loadStreamingOctree } from "../point-cloud-runtime/loadStreamingOctree.js";
 import { loadFlatPointCloud } from "../point-cloud-runtime/loadFlatPointCloud.js";
@@ -364,7 +365,29 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       return null;
     }
 
+    // OrbitControls 左键拖拽旋转相机结束后,浏览器仍会派发一次原生 click(OrbitControls
+    // 不会 preventDefault/stopPropagation 阻止它)——如果不加区分,在多点绘制模式下拖拽
+    // 视角会被当成一次落点点击,插入误触顶点。用 mousedown→click 之间的像素位移判定:
+    // 位移超过阈值视为拖拽手势,不当作绘制点击处理。CLICK_DRAG_THRESHOLD_PX 取 5,是
+    // 常见浏览器/操作系统判定"点击 vs 拖拽"的经验阈值量级,足够容纳手抖但能拦住旋转。
+    const CLICK_DRAG_THRESHOLD_PX = 5;
+    let mouseDownPosition: { x: number; y: number } | null = null;
+    function handleMouseDown(event: MouseEvent) {
+      mouseDownPosition = { x: event.clientX, y: event.clientY };
+    }
+    renderer.domElement.addEventListener("mousedown", handleMouseDown);
+
     function handleClick(event: MouseEvent) {
+      const downPosition = mouseDownPosition;
+      mouseDownPosition = null;
+      if (downPosition) {
+        const dx = event.clientX - downPosition.x;
+        const dy = event.clientY - downPosition.y;
+        if (Math.hypot(dx, dy) > CLICK_DRAG_THRESHOLD_PX) {
+          return;
+        }
+      }
+
       const mode = useToolStore.getState().mode;
 
       if (mode === "create-waypoint") {
@@ -514,10 +537,19 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       cancelAnimationFrame(frameId);
       window.removeEventListener("resize", handleResize);
       window.removeEventListener("keydown", handleKeyDown);
+      renderer.domElement.removeEventListener("mousedown", handleMouseDown);
       renderer.domElement.removeEventListener("click", handleClick);
       renderer.domElement.removeEventListener("dblclick", handleDblClick);
       renderer.domElement.removeEventListener("wheel", limitZoomToPointCloudSurface);
       controls.dispose();
+      // marker/绘制中预览 group 的 children 由各自 useEffect 负责在下次重建前
+      // dispose,但组件卸载(manifest 切换或整个页面卸载)不会再触发那些
+      // useEffect 的下一轮渲染——这里补一次,否则最后一批 marker 的 GPU 资源
+      // 永久泄漏。
+      disposeGroupChildren(markerGroup);
+      disposeGroupChildren(channelDraftGroup);
+      disposeGroupChildren(facilityDraftGroup);
+      disposeGroupChildren(zoneDraftGroup);
       // 整体加载模式的 geometry/material 是本组件自己 new 出来的(不像流式八叉树
       // 由 @pnext/three-loader 内部管理),不主动 dispose 会在切换 manifest 时
       // 泄漏 GPU 显存。
@@ -550,6 +582,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!group) {
       return;
     }
+    disposeGroupChildren(group);
     group.clear();
     for (const feature of features) {
       if (feature.featureType === "WAYPOINT") {
@@ -575,6 +608,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!group) {
       return;
     }
+    disposeGroupChildren(group);
     group.clear();
     if (channelDraftPoints && channelDraftPoints.length > 0) {
       group.add(buildChannelDraftPreview(channelDraftPoints));
@@ -588,6 +622,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!group) {
       return;
     }
+    disposeGroupChildren(group);
     group.clear();
     if (facilityDraftPoints && facilityDraftPoints.length > 0) {
       group.add(buildFacilityDraftPreview(facilityDraftPoints));
@@ -601,6 +636,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!group) {
       return;
     }
+    disposeGroupChildren(group);
     group.clear();
     if (zoneDraftPoints && zoneDraftPoints.length > 0) {
       group.add(buildZoneDraftPreview(zoneDraftPoints));
