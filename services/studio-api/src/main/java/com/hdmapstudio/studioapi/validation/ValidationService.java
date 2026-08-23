@@ -20,6 +20,8 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +43,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class ValidationService {
+
+    private static final Logger log = LoggerFactory.getLogger(ValidationService.class);
 
     /** 规则集版本。规则变更时递增,写进 ValidationRun 与包清单,保证结论可追溯。 */
     public static final String RULE_SET_VERSION = "2026.1";
@@ -236,6 +240,7 @@ public class ValidationService {
     private ValidationRun finalizeAsFailed(UUID runId, String reason) {
         // reason 只记日志,不进 summary(契约 ValidationSummary 无 message 字段)
         // 约束 6:FAILED = 系统故障,用户重试;status=FAILED 即足够信号
+        log.warn("校验运行失败 runId={} reason={}", runId, reason);
         return txTemplate.execute(tx -> {
             ValidationRunEntity run = runRepository.findById(runId).orElseThrow();
             run.setStatus(STATUS_FAILED);

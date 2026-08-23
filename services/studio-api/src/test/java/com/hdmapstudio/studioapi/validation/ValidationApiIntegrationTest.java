@@ -1,31 +1,45 @@
 package com.hdmapstudio.studioapi.validation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hdmapstudio.studioapi.contracts.PointCloudManifest;
+import com.hdmapstudio.studioapi.asset.ManifestService;
 import com.hdmapstudio.studioapi.security.JwtService;
 import com.hdmapstudio.studioapi.support.JwtTestSupport;
 import com.hdmapstudio.studioapi.support.PostgresTestContainerConfig;
 import com.hdmapstudio.studioapi.support.SessionFixtures;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * ValidationModule 端到端集成测试(M2-1)。
+ * ValidationModule 端到端集成测试(M2-2)。
  *
- * <p>本片只覆盖骨架:快照冻结、ValidationRun 创建与查询、权限边界。校验规则本身
- * 在 M2-2/M2-3 实现,因此这里创建出来的 run 一律停在 RUNNING。
+ * <p>覆盖校验闭环三终态:PASSED(worker 返回空 issues)/ BLOCKED(BLOCKING issue)/
+ * FAILED(worker 调用抛异常)。MapWorkerClient 与 ManifestService 以 @MockBean 替换,
+ * 避免依赖真实 map-worker 容器与 MinIO;fixture 资产经 PATCH 写入 manifestUri,
+ * 使 buildWorkerRequest 能走到被 mock 的 ManifestService。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -38,12 +52,56 @@ class ValidationApiIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private RevisionSnapshotRepository snapshotRepository;
 
+    @MockBean private MapWorkerClient mapWorkerClient;
+    @MockBean private ManifestService manifestService;
+
+    /** 默认(绿)桩:manifest 带合法 bbox;worker 返回空 issues → 终态 PASSED。 */
+    @BeforeEach
+    void stubDefaults() {
+        lenient().when(manifestService.readManifest(any()))
+                .thenReturn(fixtureManifest());
+        lenient().when(mapWorkerClient.validate(any()))
+                .thenReturn(new MapWorkerResponse(List.of(),
+                        new MapWorkerResponse.Summary(0, 0, Map.of())));
+    }
+
+    private PointCloudManifest fixtureManifest() {
+        var m = new PointCloudManifest();
+        // openapi 生成器将 number[] 映射为 List<BigDecimal>,故用 BigDecimal.valueOf
+        m.setBoundingBox(List.of(
+                BigDecimal.valueOf(-1.0),
+                BigDecimal.valueOf(-1.0),
+                BigDecimal.valueOf(-1.0),
+                BigDecimal.valueOf(1.0),
+                BigDecimal.valueOf(1.0),
+                BigDecimal.valueOf(1.0)));
+        return m;
+    }
+
+    /**
+     * fixture 资产默认无 manifestUri(SessionFixtures 只登记资产)。
+     * buildWorkerRequest 要求 manifestUri 非空,故取会话 assetId 后用 SYSTEM_WORKER
+     * token PATCH 一个 manifestUri(真实读取已被 mock 的 ManifestService 接管)。
+     */
+    private void prepareManifestUri(String sessionId, String editorToken) throws Exception {
+        String sessionBody = mockMvc.perform(get("/api/v1/map-sessions/{sessionId}", sessionId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String assetId = objectMapper.readTree(sessionBody).get("pointCloudAssetId").asText();
+        String workerToken = JwtTestSupport.tokenFor(jwtService, "worker-1", "SYSTEM_WORKER");
+        mockMvc.perform(patch("/api/v1/gateway/assets/{assetId}/manifest", assetId)
+                        .header("Authorization", "Bearer " + workerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"manifestUri\":\"s3://manifest/fixture.json\"}"))
+                .andExpect(status().isOk());
+    }
+
     @Test
-    void startValidationFreezesSnapshotAndCreatesRunningRun() throws Exception {
+    void startValidationFreezesSnapshotAndReachesPassedTerminalState() throws Exception {
         String sessionId = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
         String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
-        // 前置条件:createSessionWithAssetFixture 只登记资产、未取锁,此处取锁以创建草稿
-        // (version=0),否则 startValidation 会因会话尚无草稿返回 REVISION_NOT_FOUND。
+        prepareManifestUri(sessionId, editorToken);
         mockMvc.perform(post("/api/v1/map-sessions/{sessionId}/revision/lock", sessionId)
                         .header("Authorization", "Bearer " + editorToken))
                 .andExpect(status().isOk());
@@ -53,17 +111,13 @@ class ValidationApiIntegrationTest {
                         post("/api/v1/map-sessions/{sessionId}/revision/validate", sessionId)
                                 .header("Authorization", "Bearer " + editorToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("RUNNING"))
+                .andExpect(jsonPath("$.status").value("PASSED"))
                 .andExpect(jsonPath("$.ruleSetVersion").value("2026.1"))
                 .andExpect(jsonPath("$.snapshotHash").isNotEmpty())
-                .andExpect(jsonPath("$.finishedAt").doesNotExist())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
+                .andExpect(jsonPath("$.finishedAt").exists())
+                .andReturn().getResponse().getContentAsString();
 
         JsonNode run = objectMapper.readTree(body);
-        // 快照实际落库了,不是只算了个哈希:本次调用恰好新增一行(用 delta 而非绝对值,
-        // 因为测试共享同一 Testcontainers 实例,其他测试也会插入快照)。
         assertThat(snapshotRepository.count()).isEqualTo(snapshotCountBefore + 1L);
         assertThat(run.get("snapshotHash").asText()).hasSize(64);
     }
@@ -90,7 +144,7 @@ class ValidationApiIntegrationTest {
                         .header("Authorization", "Bearer " + editorToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(runId))
-                .andExpect(jsonPath("$.status").value("RUNNING"));
+                .andExpect(jsonPath("$.status").value("PASSED"));
     }
 
     @Test
@@ -140,6 +194,61 @@ class ValidationApiIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void validationBlocksWhenWorkerReturnsBlockingIssue() throws Exception {
+        String sessionId = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        prepareManifestUri(sessionId, editorToken);
+
+        // 覆盖默认桩:worker 返回 1 个 BLOCKING issue(几何自交,锚点在 bbox 内)
+        var blocking = new MapWorkerResponse.Issue(
+                "GEO-101", "BLOCKING", "线段自交", null,
+                new MapWorkerResponse.Anchor(0.0, 0.0, 0.0));
+        when(mapWorkerClient.validate(any())).thenReturn(new MapWorkerResponse(
+                List.of(blocking),
+                new MapWorkerResponse.Summary(1, 0, Map.of("WAYPOINT", 1))));
+
+        String runId = startValidationAndReadId(sessionId, editorToken);
+
+        mockMvc.perform(get("/api/v1/validation-runs/{id}", runId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("BLOCKED"))
+                .andExpect(jsonPath("$.summary.blockingCount").value(1));
+
+        // 阻塞性结论落库且可查(不变量:阻塞项门禁 + 问题定位)
+        mockMvc.perform(get("/api/v1/validation-runs/{id}/issues", runId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].code").value("GEO-101"))
+                .andExpect(jsonPath("$[0].severity").value("BLOCKING"));
+    }
+
+    @Test
+    void validationFailsWhenWorkerCallThrows() throws Exception {
+        String sessionId = SessionFixtures.createSessionWithAssetFixture(mockMvc, jwtService, objectMapper);
+        String editorToken = JwtTestSupport.tokenFor(jwtService, "editor-1", "MAP_EDITOR");
+        prepareManifestUri(sessionId, editorToken);
+        // 前置条件:会话需已有草稿(revision),取锁创建 version=0 草稿
+        mockMvc.perform(post("/api/v1/map-sessions/{sessionId}/revision/lock", sessionId)
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk());
+
+        // 覆盖默认桩:worker 超时/5xx → MapWorkerCallException → FAILED(约束 6:系统故障)
+        when(mapWorkerClient.validate(any()))
+                .thenThrow(new MapWorkerCallException("map-worker 超时", new RuntimeException()));
+
+        String body = mockMvc.perform(
+                        post("/api/v1/map-sessions/{sessionId}/revision/validate", sessionId)
+                                .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        // 约束 6:FAILED = 系统故障,用户重试;HTTP 200(端点成功执行,终态是 FAILED)
+        assertThat(objectMapper.readTree(body).get("status").asText()).isEqualTo("FAILED");
+    }
+
     private String startValidationAndReadHash(String sessionId, String token) throws Exception {
         return objectMapper.readTree(startValidationRaw(sessionId, token)).get("snapshotHash").asText();
     }
@@ -149,9 +258,9 @@ class ValidationApiIntegrationTest {
     }
 
     private String startValidationRaw(String sessionId, String token) throws Exception {
-        // 前置条件:会话必须已存在草稿(revision)才能冻结快照。createSessionWithAssetFixture
-        // 只登记了资产、未取锁,因此首次调用时先取锁以创建 version=0 的草稿;同一 editor
-        // 再次调用是续期,无副作用。这是规格隐含的前置状态,不是放宽任何断言。
+        // 前置条件 1:资产需有 manifestUri(buildWorkerRequest 要求非空)。
+        prepareManifestUri(sessionId, token);
+        // 前置条件 2:会话必须已存在草稿(revision),取锁创建 version=0 草稿;同 editor 续期无副作用。
         mockMvc.perform(post("/api/v1/map-sessions/{sessionId}/revision/lock", sessionId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
