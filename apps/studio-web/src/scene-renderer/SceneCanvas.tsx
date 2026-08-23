@@ -625,6 +625,9 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     }
     const view = computeAnchorFocusView(focusTarget.anchor);
     applyView(view);
+    // 调试钩子(仿 __zoomDebug):供 Playwright e2e 断言相机确实飞到锚点。
+    (window as unknown as { __cameraFocusTarget?: unknown }).__cameraFocusTarget =
+      focusTarget.anchor;
     // featureId 非空时复用 toolStore 的高亮机制(选中对象 → marker 重建换色)
     if (focusTarget.featureId) {
       useToolStore.getState().selectFeature(focusTarget.featureId);
