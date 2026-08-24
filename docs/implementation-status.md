@@ -954,12 +954,12 @@ Task 6 的 runner_test 用 monkeypatch verify_osm 隔离编排逻辑,因 osm_wri
 - **ManifestSigner(Task 3, `d6bf8ae` + review `8023bdf`)**:确定性序列化(`ObjectMapper` copy + `ORDER_MAP_ENTRIES_BY_KEYS` 递归排序,与 `SnapshotSerializer` 同范式)+ Ed25519 私钥签名。`SignedManifest(manifestJson, signature, keyId)` record 是签名产出的稳定形状,Task 6 消费。review 把测试 ObjectMapper 对齐生产日期格式(`WRITE_DATES_AS_TIMESTAMPS=false`),消除日期序列化在测试与生产间的不一致。
 - **ApprovalEntity + Repository(Task 4, `67be6a9`)**:映射 `map_approval` 表,`Persistable<UUID>` 双构造器模式(与既有实体一致);`ApprovalRepository` 两个方法(`findByMapPackageIdAndSupersededFalse`/`findByMapPackageIdOrderByDecidedAtDesc`,均按 `mapPackageId` 寻址)在 Task 6/7 按同名调用。`ApprovalRepositoryTest` 验证追加式语义与唯一索引并发拦截。
 - **会话状态机四个推进点(Task 5, `cbcf5bb`)**:补齐 `EDITING → VALIDATING`(校验触发,既有)、`VALIDATING → EDITING`(校验 BLOCKED/FAILED 回退,新增)、`VALIDATING → READY_FOR_APPROVAL`(`PackageService.build` 成功后推进,新增)、`READY_FOR_APPROVAL → APPROVED`(审批通过推进,新增)。D-FSM-1~4 不变量全部覆盖。`SessionStateMachineTest` 约 34 例覆盖合法转移与非法转移拒绝。`PackageService.getById` 暴露给 Task 6 消费。
-- **ApprovalService(Task 6, `3a9f271` + review `6362b85`)**:门禁(会话状态必须 `READY_FOR_APPROVAL`、必须有 `READY` 候选包、仅 `DEPLOYMENT_MANAGER` 可审批)→ `buildManifest`(从 `map_package` 行读取哈希链:`pointCloudSha256` == 资产 sha256、`lanelet2Sha256`、`robotModel`、`coordinateReference`,**不从快照自报**)→ `ManifestSigner.sign` → 单事务原子落库(`map_approval` 插 APPROVED 行带签名 + 会话推进 `APPROVED`)。改判不删除旧行(置 `superseded=true` + 插新行)。签名失败/DB 故障事务回滚,不落半条"已批准但未签名"记录(`decide_doesNotPersist_whenSigningFails` 守卫)。`ApprovalServiceTest` 12 例覆盖门禁/决议/改判/并发。review 删除冗余 `getRevisionEntityOrThrow`,复用 `getRevisionOrThrow`。
+- **ApprovalService(Task 6, `3a9f271` + review `6362b85`)**:门禁(会话状态必须 `READY_FOR_APPROVAL`、必须有 `READY` 候选包、仅 `DEPLOYMENT_MANAGER` 可审批)→ `buildManifest`(从 `map_package` 行读取哈希链:`pointCloudSha256` == 资产 sha256、`lanelet2Sha256`、`robotModel`、`coordinateReference`,**不从快照自报**)→ `ManifestSigner.sign` → 单事务原子落库(`map_approval` 插 APPROVED 行带签名 + 会话推进 `APPROVED`)。改判不删除旧行(置 `superseded=true` + 插新行)。签名失败/DB 故障事务回滚,不落半条"已批准但未签名"记录(`decide_doesNotPersist_whenSigningFails` 守卫)。`ApprovalServiceTest` 13 例覆盖门禁/决议/改判/并发(含 `decide_recoversFromConcurrentInsertAndReturnsExistingDecision` 守卫并发恢复路径)。review 删除冗余 `getRevisionEntityOrThrow`,复用 `getRevisionOrThrow`。
 - **ApprovalController + 端到端集成测试(Task 7, `844f2bb` + review `aeb5dba`)**:两个端点接线(`GET /api/v1/map-packages/{mapPackageId}/approval-summary`、`POST /api/v1/map-packages/{mapPackageId}/approval`),`@PreAuthorize` 角色矩阵(GET summary 限 `DEPLOYMENT_MANAGER`/`SYSTEM_WORKER`;POST approval 仅 `DEPLOYMENT_MANAGER`)。`ApprovalApiIntegrationTest` 9 例覆盖两端点 happy path、权限边界、改判、已决议拒绝、密钥未配置拒绝、签名验签通过。review 把哈希链贯通断言从"存在性"强化为精确相等(`pointCloudSha256 == 资产 sha256` 逐字段断言)。
 
 ### 测试结果
 
-- `mvn -f services/studio-api/pom.xml test` → **198 tests,0 failures,0 errors,0 skipped**(M2-6 收尾 150 + M3-A 新增:FlywayMigration +2、SigningKeyProviderTest、ManifestSignerTest、ApprovalRepositoryTest、SessionStateMachineTest ~34、ApprovalServiceTest 12、ApprovalApiIntegrationTest 9)
+- `mvn -f services/studio-api/pom.xml test` → **199 tests,0 failures,0 errors,0 skipped**(M2-6 收尾 150 + M3-A 新增:FlywayMigration +2、SigningKeyProviderTest、ManifestSignerTest、ApprovalRepositoryTest、SessionStateMachineTest ~34、ApprovalServiceTest 13、ApprovalApiIntegrationTest 9)
 - BUILD SUCCESS,无 M2 既有测试回归(会话状态机推进未影响 M2 既有护栏断言)
 
 ### M3-A 退出条件核对(spec 第 10 节六条)
@@ -971,7 +971,7 @@ Task 6 的 runner_test 用 monkeypatch verify_osm 隔离编排逻辑,因 osm_wri
 | 3 | 签名覆盖完整哈希链,篡改任一环验签失败 | ✅ | Task 6 `buildManifest` 从 `map_package` 行读取哈希链(不从快照自报)+ Task 7 review 断言强化为精确相等(`pointCloudSha256 == 资产 sha256`) |
 | 4 | 权限边界:仅 `DEPLOYMENT_MANAGER` 可审批;摘要不对编辑角色开放 | ✅ | Task 7 `@PreAuthorize` 矩阵 + `ApprovalApiIntegrationTest` 权限边界用例(MAP_EDITOR 读 summary 403、SYSTEM_WORKER 读 summary 200 但 POST approve 403) |
 | 5 | 拒绝后可直接改判,无需重跑 validate/build | ✅ | Task 6 追加式决议(置 `superseded=true` + 插新行)+ `ApprovalServiceTest` 改判用例 + `ApprovalRepositoryTest` 索引并发 |
-| 6 | 全量测试绿 | ✅ | 198 tests,0 failures,0 errors |
+| 6 | 全量测试绿 | ✅ | 199 tests,0 failures,0 errors |
 
 ### 核心不变量保持
 
