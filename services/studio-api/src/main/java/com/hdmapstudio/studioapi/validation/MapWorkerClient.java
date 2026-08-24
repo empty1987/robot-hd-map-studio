@@ -60,4 +60,32 @@ public class MapWorkerClient {
             throw new MapWorkerCallException("map-worker 响应不可读", e);
         }
     }
+
+    /** 同步调用 map-worker /internal/build,产出候选包所需的 .osm 与哈希。 */
+    public BuildResponse build(BuildRequest request) {
+        String traceId = MDC.get("traceId");
+        String header = (traceId == null || traceId.isBlank())
+                ? UUID.randomUUID().toString() : traceId;
+        try {
+            return restClient.post()
+                    .uri("/internal/build")
+                    .header("X-Trace-Id", header)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(request)
+                    .retrieve()
+                    .body(BuildResponse.class);
+        } catch (HttpServerErrorException | HttpClientErrorException e) {
+            // worker 构建返回非 2xx(系统故障:osm 生成失败/worker 内部异常)
+            log.warn("map-worker 构建调用返回非 2xx traceId={} status={}", header, e.getStatusCode());
+            throw new MapWorkerCallException("map-worker 构建调用返回 " + e.getStatusCode(), e);
+        } catch (ResourceAccessException e) {
+            // 连接失败/超时/不可达
+            log.warn("map-worker 构建调用不可达或超时 traceId={}", header, e);
+            throw new MapWorkerCallException("map-worker 构建调用不可达或超时", e);
+        } catch (RestClientException e) {
+            // 反序列化失败(worker 返回 2xx 但 body 畸形,如 featureId 非 UUID)
+            log.warn("map-worker 构建响应反序列化失败 traceId={}", header, e);
+            throw new MapWorkerCallException("map-worker 构建响应不可读", e);
+        }
+    }
 }

@@ -91,4 +91,65 @@ class MapWorkerClientTest {
         assertThatThrownBy(() -> client.validate(sampleRequest()))
                 .isInstanceOf(MapWorkerCallException.class);
     }
+
+    private BuildRequest sampleBuildRequest() {
+        var meta = new BuildRequest.PointCloudMeta(
+                4547, new BuildRequest.Origin(0, 0, 0), "abc123",
+                new BuildRequest.BoundingBox(-100, -100, 0, 100, 100, 50));
+        return new BuildRequest(UUID.randomUUID(), "{}", meta, UUID.randomUUID());
+    }
+
+    @Test
+    void build_returnsResponseOnSuccess() {
+        server.expect(requestTo("http://map-worker/internal/build"))
+                .andRespond(withSuccess(
+                        "{\"osmObjectKey\":\"s3://lanelet2/run-1/snap-1.osm\","
+                        + "\"lanelet2Sha256\":\"" + "a".repeat(64) + "\",\"issues\":[]}",
+                        MediaType.APPLICATION_JSON));
+
+        BuildResponse resp = client.build(sampleBuildRequest());
+
+        assertThat(resp.osmObjectKey()).isEqualTo("s3://lanelet2/run-1/snap-1.osm");
+        assertThat(resp.lanelet2Sha256()).hasSize(64);
+        assertThat(resp.hasIssues()).isFalse();
+    }
+
+    @Test
+    void build_propagatesTraceIdHeaderFromMdc() {
+        MDC.put("traceId", "trace-build-1");
+        server.expect(requestTo("http://map-worker/internal/build"))
+                .andExpect(header("X-Trace-Id", "trace-build-1"))
+                .andRespond(withSuccess(
+                        "{\"osmObjectKey\":null,\"lanelet2Sha256\":null,"
+                        + "\"issues\":[{\"code\":\"LL2-402\",\"severity\":\"BLOCKING\","
+                        + "\"message\":\"路由图断连\",\"featureId\":null,"
+                        + "\"anchor\":{\"x\":0,\"y\":0,\"z\":0}}]}",
+                        MediaType.APPLICATION_JSON));
+        BuildResponse resp = client.build(sampleBuildRequest());
+        assertThat(resp.hasIssues()).isTrue();
+        assertThat(resp.issues().get(0).code()).isEqualTo("LL2-402");
+    }
+
+    @Test
+    void build_mapsServerErrorToCallException() {
+        server.expect(requestTo("http://map-worker/internal/build"))
+                .andRespond(withServerError().body("{\"code\":\"INTERNAL_ERROR\"}"));
+        assertThatThrownBy(() -> client.build(sampleBuildRequest()))
+                .isInstanceOf(MapWorkerCallException.class);
+    }
+
+    @Test
+    void build_mapsMalformedBodyToCallException() {
+        // worker 返回 2xx 但 featureId 非 UUID → Jackson 反序列化失败
+        // → 应转译为 MapWorkerCallException(不静默逃逸)
+        server.expect(requestTo("http://map-worker/internal/build"))
+                .andRespond(withSuccess(
+                        "{\"osmObjectKey\":\"k\",\"lanelet2Sha256\":\"h\","
+                        + "\"issues\":[{\"code\":\"LL2-402\",\"severity\":\"BLOCKING\","
+                        + "\"message\":\"路由图断连\",\"featureId\":\"not-a-uuid\","
+                        + "\"anchor\":{\"x\":0,\"y\":0,\"z\":0}}]}",
+                        MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> client.build(sampleBuildRequest()))
+                .isInstanceOf(MapWorkerCallException.class);
+    }
 }
