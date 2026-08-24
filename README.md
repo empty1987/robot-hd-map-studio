@@ -209,4 +209,35 @@ services/map-worker/.venv/Scripts/python -m pytest services/map-worker/tests
 
 map-worker 是 M2 质量闭环里第一个 Python 服务,无状态无 DB,所有持久化由 studio-api 完成;内部端点无鉴权,靠 compose 网络隔离。
 
+### M3-A:审批签名密钥
+
+M3-A 审批闭环(`services/studio-api`)要求一对 Ed25519 密钥:私钥在 `studio-api` 持有用于签名,公钥分发给 M3-B 的 `release-agent` 用于验签。**未配置时应用照常启动(仅 WARN 日志),但审批请求会返回 `SIGNING_KEY_UNAVAILABLE`。**
+
+生成密钥对(完整脚本与说明见 [docs/runbooks/signing-key-generation.md](docs/runbooks/signing-key-generation.md)):
+
+```bash
+cd /tmp && cat > GenKey.java <<'EOF'
+import java.security.*;
+import java.util.Base64;
+public class GenKey {
+  public static void main(String[] a) throws Exception {
+    KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+    System.out.println("private=" + Base64.getEncoder().encodeToString(kp.getPrivate().getEncoded()));
+    System.out.println("public=" + Base64.getEncoder().encodeToString(kp.getPublic().getEncoded()));
+  }
+}
+EOF
+java GenKey.java
+```
+
+配置环境变量(对应 Spring 配置项 `hdmap.signing.private-key` / `hdmap.signing.public-key` / `hdmap.signing.key-id`):
+
+```bash
+export HDMAP_SIGNING_PRIVATE_KEY=<PKCS#8 base64>
+export HDMAP_SIGNING_PUBLIC_KEY=<X.509 base64>
+export HDMAP_SIGNING_KEY_ID=<密钥标识,如 park-a-2026>
+```
+
+私钥只在 `studio-api` 持有;公钥分发给 M3-B 的 `release-agent` 用于验签。审批闭环数据流:`POST /validation-runs/{runId}/approve`(仅 `DEPLOYMENT_MANAGER`)→ `ApprovalService` 从 `map_package` 行读取哈希链构建 manifest → `ManifestSigner` Ed25519 签名 → `map_approval` 追加式落库(改判不删除旧行,置 `superseded=true` + 插新行)→ 会话状态推进 `APPROVED`。详见 `docs/implementation-status.md` 的 M3-A 章节。
+
 **排障:如果浏览器打开 `VIEWER_URL` 后一直显示"点云:加载中或尚未绑定"或网络错误**,常见原因是本机 `localhost` 的 IPv6(`::1`)解析路径被 VPN/安全客户端等软件影响,导致 Docker 转发的容器端口经 `localhost` 连不通(原生进程如 Vite dev server 不受影响,`127.0.0.1` 直连通常也不受影响)。排查方法:`curl http://127.0.0.1:8080/actuator/health` 能通但 `curl http://localhost:8080/actuator/health` 不通,即可确认是这个问题。规避方式:在 `infra/compose/.env` 中设置 `MINIO_PUBLIC_ENDPOINT=http://127.0.0.1:9000`(浏览器直连 MinIO 用),并在运行 `seed-demo-fixture`/`register-fixture`/`pnpm --filter studio-web run e2e` 时通过 `STUDIO_API_URL`/`ASSET_WORKER_URL`/`MINIO_ENDPOINT`/`VITE_STUDIO_API_URL` 环境变量临时覆盖为 `127.0.0.1`。**注意不要把 `MINIO_ENDPOINT` 当作 `demo:m0` 整条命令链的前缀覆盖**——它同时是 `docker-compose.yml` 里 studio-api 容器内部连接 MinIO 用的变量名(容器内必须是 `http://minio:9000`),整链路统一覆盖会连带污染容器内部配置;只在单独调用 `seed-demo-fixture`/e2e 时覆盖即可。
