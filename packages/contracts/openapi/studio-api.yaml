@@ -452,6 +452,66 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /validation-runs/{validationRunId}/build:
+    post:
+      operationId: buildMapPackage
+      summary: 对已通过校验的运行触发构建,产出候选包
+      security:
+        - bearerAuth: [MAP_EDITOR]
+      parameters:
+        - name: validationRunId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 候选包(READY 或 FAILED)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapPackage"
+        "400":
+          description: ValidationRun 不是 PASSED 状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /validation-runs/{validationRunId}/package:
+    get:
+      operationId: getMapPackage
+      summary: 查询校验运行对应的候选包
+      security:
+        - bearerAuth: [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - name: validationRunId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 候选包详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapPackage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -561,6 +621,7 @@ components:
         - VALIDATION_NOT_PASSED
         - BUILD_FAILED
         - SNAPSHOT_NOT_FOUND
+        - MAP_PACKAGE_NOT_FOUND
         - INTERNAL_ERROR
 
     ApiError:
@@ -1005,3 +1066,59 @@ components:
           description: 可选——跨对象问题(如 INPUT-001)无此字段
         anchor:
           $ref: "#/components/schemas/ValidationIssueAnchor"
+
+    MapPackageIssue:
+      type: object
+      required: [code, severity, message]
+      properties:
+        code:
+          type: string
+        severity:
+          type: string
+          enum: [BLOCKING]
+          description: LL2-4xx 构建期问题恒为 BLOCKING,无 WARNING 语义
+        message:
+          type: string
+
+    MapPackage:
+      type: object
+      required: [id, validationRunId, revisionId, status, pointCloudSha256, ruleSetVersion, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        validationRunId:
+          type: string
+          format: uuid
+        revisionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [READY, FAILED]
+          description: >
+            READY=构建成功,osmObjectKey/lanelet2Sha256 非空;
+            FAILED=map-worker 返回非空 issues(LL2-4xx 业务失败),osmObjectKey/lanelet2Sha256 为 null。
+            系统故障(map-worker 不可达/超时)不产生 MapPackage 记录,不是本枚举的第三态。
+        osmObjectKey:
+          type: string
+          nullable: true
+          description: s3:// 对象键,FAILED 时为 null
+        lanelet2Sha256:
+          type: string
+          nullable: true
+        pointCloudSha256:
+          type: string
+          description: 哈希链一环,构建时刻 PointCloudAsset.sha256 的快照值
+        ruleSetVersion:
+          type: string
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/MapPackageIssue"
+          description: LL2-4xx 问题列表,status=READY 时为空数组
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
