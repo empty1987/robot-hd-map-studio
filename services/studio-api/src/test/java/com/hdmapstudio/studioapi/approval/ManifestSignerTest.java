@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.hdmapstudio.studioapi.common.ApiException;
 import com.hdmapstudio.studioapi.contracts.CoordinateReference;
 import com.hdmapstudio.studioapi.contracts.ErrorCode;
@@ -26,8 +27,14 @@ import org.junit.jupiter.api.Test;
  */
 class ManifestSignerTest {
 
+    // 对齐 Spring Boot 生产 ObjectMapper 的日期序列化配置:
+    // Spring Boot 默认 WRITE_DATES_AS_TIMESTAMPS=false(ISO-8601 字符串)。
+    // 裸 new ObjectMapper() 默认 true(数值时间戳),会与生产格式漂移。
+    // 虽然设计上 manifest 原文存库+原文验签(不重建序列化)已规避跨环境漂移,
+    // 但测试 ObjectMapper 仍需对齐生产配置,否则测试不代表生产行为。
     private final ObjectMapper objectMapper = new ObjectMapper()
-            .findAndRegisterModules();   // 需要 JavaTimeModule 才能序列化 OffsetDateTime
+            .findAndRegisterModules()                        // 发现 JavaTimeModule
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);  // 对齐 Spring Boot 默认
 
     private MapPackageManifest sampleManifest() {
         var coord = new CoordinateReference();
