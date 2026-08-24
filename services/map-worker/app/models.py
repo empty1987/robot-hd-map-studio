@@ -66,3 +66,17 @@ class ValidationSummaryModel(CamelModel):
 class ValidateResponse(CamelModel):
     issues: list[ValidationIssueModel]
     summary: ValidationSummaryModel
+
+
+class BuildRequest(CamelModel):
+    snapshot_id: str
+    snapshot_content: str  # JSON 字符串(parse_features 接收 str,内部 json.loads)
+    point_cloud_meta: PointCloudMeta
+    validation_run_id: str
+
+
+class BuildResponse(CamelModel):
+    # 失败(issues 非空)时 osm_object_key/lanelet2_sha256 为 None
+    osm_object_key: str | None = None
+    lanelet2_sha256: str | None = None
+    issues: list[ValidationIssueModel] = []  # 非空表示 LL2-4xx 失败,未产出 .osm

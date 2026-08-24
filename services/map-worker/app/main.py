@@ -11,8 +11,10 @@ from fastapi.responses import JSONResponse
 from app.config import METERS_PER_DEGREE_LAT  # noqa: F401  (约束 1:反算实现在此模块树)
 from app.models import (
     ValidateRequest, ValidateResponse, PointCloudMeta,
+    BuildRequest, BuildResponse,
 )
 from app.validation.runner import run_validation
+from app.building.runner import run_build
 
 logger = logging.getLogger("map-worker")
 
@@ -37,6 +39,17 @@ def create_app() -> FastAPI:
         logger.info("校验请求 snapshotId=%s traceId=%s", req.snapshot_id, trace_id)
         # worker 内部未捕获异常由 FastAPI 默认 → 500
         return run_validation(req.snapshot_content, req.point_cloud_meta)
+
+    @app.post("/internal/build", response_model=BuildResponse)
+    async def build(request: Request, req: BuildRequest) -> BuildResponse:
+        # 约束 10:读 X-Trace-Id 关联 studio-api 侧链路
+        trace_id = request.headers.get("x-trace-id", "unknown")
+        logger.info("构建请求 snapshotId=%s validationRunId=%s traceId=%s",
+                    req.snapshot_id, req.validation_run_id, trace_id)
+        # worker 内部未捕获异常由 FastAPI 默认 → 500
+        result = run_build(req.snapshot_content, req.point_cloud_meta,
+                           req.validation_run_id, req.snapshot_id)
+        return BuildResponse(**result)
 
     return app
 
