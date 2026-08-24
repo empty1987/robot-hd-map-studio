@@ -16,7 +16,7 @@ import com.hdmapstudio.studioapi.contracts.MapSession;
 import com.hdmapstudio.studioapi.contracts.SessionStatus;
 import com.hdmapstudio.studioapi.mappackage.MapPackageEntity;
 import com.hdmapstudio.studioapi.mappackage.MapPackageRepository;
-import com.hdmapstudio.studioapi.revision.MapRevisionEntity;
+import com.hdmapstudio.studioapi.contracts.MapRevision;
 import com.hdmapstudio.studioapi.revision.RevisionService;
 import com.hdmapstudio.studioapi.session.SessionService;
 import com.hdmapstudio.studioapi.validation.ValidationRunEntity;
@@ -95,10 +95,10 @@ class ApprovalServiceTest {
                 .thenReturn(Optional.of(new ValidationRunEntity(
                         validationRunId, revisionId, UUID.randomUUID(),
                         "2026.1", validationStatus, null, Instant.now(), Instant.now())));
-        var rev = new MapRevisionEntity();
+        var rev = new MapRevision();
         rev.setId(revisionId);
         rev.setSessionId(sessionId);
-        lenient().when(revisionService.getRevisionEntityOrThrow(revisionId)).thenReturn(rev);
+        lenient().when(revisionService.getRevisionOrThrow(revisionId)).thenReturn(rev);
         var session = new MapSession();
         session.setId(sessionId);
         session.setStatus(SessionStatus.fromValue(sessionStatus));

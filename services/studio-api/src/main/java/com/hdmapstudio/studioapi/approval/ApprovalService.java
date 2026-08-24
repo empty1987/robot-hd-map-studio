@@ -115,7 +115,7 @@ public class ApprovalService {
                     ErrorCode.APPROVAL_NOT_ALLOWED, HttpStatus.CONFLICT, gate.blockedReason());
         }
 
-        UUID sessionId = revisionService.getRevisionEntityOrThrow(pkg.getRevisionId()).getSessionId();
+        UUID sessionId = revisionService.getRevisionOrThrow(pkg.getRevisionId()).getSessionId();
         Instant decidedAt = Instant.now();   // 服务端时间,不取客户端传值
 
         var entity = new ApprovalEntity();
@@ -171,7 +171,7 @@ public class ApprovalService {
         if (run == null || !"PASSED".equals(run.getStatus())) {
             return GateResult.blocked("关联校验运行未通过");
         }
-        UUID sessionId = revisionService.getRevisionEntityOrThrow(pkg.getRevisionId()).getSessionId();
+        UUID sessionId = revisionService.getRevisionOrThrow(pkg.getRevisionId()).getSessionId();
         String sessionStatus = sessionService.getSessionOrThrow(sessionId).getStatus().getValue();
         if (!SessionStatus.READY_FOR_APPROVAL.getValue().equals(sessionStatus)) {
             return GateResult.blocked("会话状态不允许审批(当前状态: " + sessionStatus + ")");
