@@ -865,6 +865,8 @@ ADR-0001 用真实 LIO-SAM 点云 + 官方 lanelet2 库实测证实:相邻 lanel
 
 brief 原文用 `RoutingGraph.shortestPath` 检查连通性,但 MVP 的零宽 lanelet(left=right 同 node 序列)无法在 lanelet2 路由图中建立 following 关系(`shortestPath` 恒返回 None)。故 LL2-402 改为 node 级共享检查:缝合后端点簇共享同一 node id → .osm 中共享 node → lanelet2 加载后共享 point;关缝合则各端点独立 node → 无共享 point → LL2-402 触发。
 
+> **架构决策记录**:详见 [ADR-0002](adr/0002-ll2-402-node-level-connectivity-check.md)。降级代价(路由层方向性/traffic_rules 漏检)与升级路径(osm_writer 产出有宽度 lanelet 时回退 `RoutingGraph.shortestPath`)见该 ADR。
+
 ### regulatory_element 裁决(LL2-403)
 
 verifier `_check_autoware_elements` 检查 osm_xml 含 `type="regulatory_element"`(LL2-403)和 `turn_direction`(LL2-404)。osm_writer 是 .osm 唯一生产者,故在 lanelet relation 之后追加最小 regulatory_element relation(id 9001,避开三段)。
