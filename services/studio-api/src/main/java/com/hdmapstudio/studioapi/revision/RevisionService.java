@@ -292,6 +292,20 @@ public class RevisionService {
                         "会话尚未创建草稿"));
     }
 
+    /**
+     * 按草稿 ID 读取草稿实体(只读,不加行锁),不存在抛 404 REVISION_NOT_FOUND。
+     *
+     * <p>与 {@link #getRevisionEntityBySessionOrThrow(UUID)} 的区别:那个按会话 id 查;
+     * 这个按草稿 id 查。供 ApprovalModule 等同进程服务通过 revisionId 取对应的
+     * sessionId(审批通过后推进会话状态时需要)。只读路径不需要 FOR UPDATE 行锁。
+     */
+    @Transactional(readOnly = true)
+    public MapRevisionEntity getRevisionEntityOrThrow(UUID revisionId) {
+        return revisionRepository
+                .findById(revisionId)
+                .orElseThrow(() -> revisionNotFound(revisionId));
+    }
+
     /** 实体 → contracts MapRevision 模型。lockExpiresAt 为 null 时保持 null,不做兜底值。 */
     private MapRevision toApiModel(MapRevisionEntity entity) {
         MapRevision model = new MapRevision();
