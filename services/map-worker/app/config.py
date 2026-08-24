@@ -23,3 +23,9 @@ CHANNEL_SPEED_LIMIT_MIN_KPH = 0.0  # 规格写死 0 < v,下限固定为 0(不含
 # 占位 lat/lon 反算基准(从快照 source.origin 取,非全局 env)
 # 这里只放反算用到的地球半径常数
 METERS_PER_DEGREE_LAT = 111320.0
+
+# MinIO 配置(map-worker 上传 .osm 用,spec 裁决 R4)
+MINIO_ENDPOINT = os.environ.get("MINIO_ENDPOINT", "minio:9000")
+MINIO_ACCESS_KEY = os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
+MINIO_SECRET_KEY = os.environ.get("MINIO_SECRET_KEY", "minioadmin")
+MINIO_LANELET2_BUCKET = os.environ.get("MINIO_LANELET2_BUCKET", "lanelet2")
