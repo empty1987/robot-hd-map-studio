@@ -48,7 +48,8 @@ class FlywayMigrationTest {
     /**
      * V4 迁移断言:revision_snapshot / validation_run / validation_issue 三张表存在。
      *
-     * <p>map_package 表推迟到 M2-6 创建,本片不创建——会是一张无代码写入的空表。
+     * <p>map_package 表由 M2-6 的 V5 迁移创建,不属本断言范围;
+     * 早期(M2-1)用 {@code doesNotContain("map_package")} 做的护栏随 V5 落地已失效,已移除。
      */
     @Test
     void v4CreatesValidationTables() throws Exception {
@@ -61,8 +62,7 @@ class FlywayMigrationTest {
                 tableNames.add(resultSet.getString("table_name"));
             }
             assertThat(tableNames)
-                    .contains("revision_snapshot", "validation_run", "validation_issue")
-                    .doesNotContain("map_package");
+                    .contains("revision_snapshot", "validation_run", "validation_issue");
         }
     }
 }

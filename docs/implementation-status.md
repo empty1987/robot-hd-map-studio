@@ -24,10 +24,10 @@
 | M1-3 子阶段 B(关系连接)、子阶段 C 后续、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
 | M2-1 | 契约扩展 + V4 迁移 + ValidationModule 骨架 | ✅ 完成(6 任务 SDD,120 tests,终审 WITH FIXES→修复后 scoped re-review APPROVED,已合并至 master) |
 | M2-2 | map-worker(INPUT/GEO 规则 + /internal/validate)+ studio-api 校验闭环(三终态推进) | ✅ 完成(11 任务 SDD,studio-api 128/128 + map-worker 48/48,终审 1 HIGH 已修 APPROVED,已合并至 master) |
-| M2-3 | TOPO-2xx + BIZ-3xx 校验规则(map-worker)+ M2-2 遗留 3 MEDIUM 清理 | ✅ 完成(8 任务 SDD,studio-api 132/132 + map-worker 81/81,退出条件三类问题阻断+锚点定位已验证;待整分支评审后合并 master) |
-| M2-4 | 前端 validation-panel + 问题三维定位 + 修复—复检闭环 | ✅ 完成(7 任务 SDD,studio-web 276/276 + e2e 真实后端闭环 PASS;全分支广审 APPROVE_WITH_MINOR,1 MEDIUM 网络错误反馈已修;待合并 master) |
+| M2-3 | TOPO-2xx + BIZ-3xx 校验规则(map-worker)+ M2-2 遗留 3 MEDIUM 清理 | ✅ 完成(8 任务 SDD,studio-api 132/132 + map-worker 81/81,退出条件三类问题阻断+锚点定位已验证,已合并至 master) |
+| M2-4 | 前端 validation-panel + 问题三维定位 + 修复—复检闭环 | ✅ 完成(7 任务 SDD,studio-web 276/276 + e2e 真实后端闭环 PASS;全分支广审 APPROVE_WITH_MINOR,1 MEDIUM 网络错误反馈已修,已合并至 master) |
 | M2-5 | Lanelet2 拓扑缝合 + .osm 生成 + 回读验证 + MinIO 上传 + /internal/build 端点 | ✅ 完成(7 任务 SDD,map-worker 18/18 单元测试 + 真实 compose e2e 连通夹具产出 .osm 且上传 MinIO;缝合算法含 ADR-0001 反证 T5、regulatory_element 最小合规条目经 lanelet2 API 逆向验证) |
-| M2 | 质量与 Lanelet2 闭环 | 🔄 进行中(M2-1/M2-2/M2-3/M2-4/M2-5 完成;M2-6 PackageModule+哈希链未启动) |
+| M2 | 质量与 Lanelet2 闭环 | ✅ 完成(M2-1~M2-6 全部完成,退出条件详见下方各节) |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
 ## M0-1:Workspace / Contracts / Compose 骨架
@@ -900,6 +900,43 @@ Task 6 的 runner_test 用 monkeypatch verify_osm 隔离编排逻辑,因 osm_wri
 - `MINIO_LANELET2_BUCKET=lanelet2` 是 compose env 固定值;MinIO Python 客户端 `Minio(endpoint)` 不接受 scheme(`http://`),compose env 用 `minio:9000`(无 scheme),与 config.py 默认值一致,勿改为带 scheme。
 - osm_writer 的 regulatory_element 是最小合规条目(member type="way" role="refers" + subtype="traffic_light" + relation type XML 属性),lanelet2.io.load 能成功加载;后续若要生成真实 traffic_light 数据(引用灯柱 way),在此 relation 上扩展 member,勿改 verifier。
 - LL2-403 的检查 needle 是连续子串 `type="regulatory_element"`,osm_writer 通过 relation XML 属性满足;若后续重构 osm_writer 输出格式,须确保 osm_xml 仍含该连续子串。
+
+## M2-6:studio-api PackageModule(构建触发 + 哈希链闭环)
+
+**提交范围**: `020fe9e..57b1b4c`(5 任务 SDD,Task 1-5)
+**分支**: `m2-6-package-module`
+**规格**: [docs/superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md](superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md) 第 5 节(PackageModule)+ 第 7 节(子阶段 M2-6)。
+
+### 交付内容
+
+- **openapi 契约**:`MapPackage`/`MapPackageIssue` schema,`POST /validation-runs/{id}/build`、`GET /validation-runs/{id}/package` 两个端点,`ErrorCode` 追加 `MAP_PACKAGE_NOT_FOUND`(复用既有 `VALIDATION_NOT_PASSED`)。
+- **数据模型**:`V5__package_module.sql` 建 `map_package` 表,`validation_run_id` 唯一索引承载幂等语义。
+- **MapWorkerClient 扩展**:`build(BuildRequest) -> BuildResponse`,与既有 `validate()` 同构(traceId 透传 + 三层异常转译)。`BuildRequest`/`BuildResponse` 独立定义,不复用 `MapWorkerRequest`/`MapWorkerResponse` 内部 record。
+- **PackageService**:平行于 `ValidationService`,独立读快照/资产/manifest,不产生模块依赖。单方法单事务,幂等检查(已有记录直接返回)+ 调 map-worker + 落库(READY/FAILED 两态)。
+- **PackageController**:角色矩阵与 ValidationModule 一致(写 MAP_EDITOR,读开放四角色)。
+
+### 关键设计决策
+
+- **构建是独立端点,非校验通过后自动触发**:`MAP_EDITOR` 主动调 `POST .../build`,与校验解耦。
+- **status 只有 READY/FAILED 两态**:map-worker 系统故障(不可达/超时/5xx)不落库,直接向上抛异常(500),允许调用方重试;幂等检查天然覆盖重试场景。
+- **范围裁剪到未签名候选包**:`signature`/`approved_by`/`approved_at` 留给 M3 用 `ALTER TABLE` 追加。
+- **自研路径规划算法消费既有 `revision_snapshot.content`**:M2-6 不新增独立 JSON 产出,构建与自研算法读的是同一份快照,避免哈希链断裂风险。
+
+### 测试结果
+
+`mvn test` 全量通过:**150 tests, 0 failures, 0 errors, 0 skipped**。含 PackageModule 新增测试:
+
+- `MapWorkerClientTest`(总 9 例,其中 build 相关 4 例,其余为既有 validate 用例)
+- `MapPackageRepositoryTest`(2 例)
+- `PackageServiceTest`(3 例)
+- `PackageApiIntegrationTest`(8 例,覆盖 READY/FAILED/幂等/非 PASSED 拒绝/404/角色矩阵/系统故障不落库允许重试)
+
+**收尾修正(Task 6)**:全量回归暴露 `FlywayMigrationTest.v4CreatesValidationTables` 的过时护栏——该测试自 M2-1 起断言 `map_package` 表"不应存在"(因当时推迟到 M2-6),V5 迁移落地后该断言失效。本次移除 `.doesNotContain("map_package")` 并更新注释,测试核心意图(验证 V4 三张校验表存在)不变。Task 1-5 各自的 `-Dtest=` 子集测试均通过,但此前未跑全量,导致此回归漏网至 Task 6。
+
+### 交接契约(M3 固定接口)
+
+- `map_package.status=READY` 且 `osm_object_key`/`lanelet2_sha256` 非空,是 M3 审批流程"可被批准"候选包的充分必要前提;M3 不应绕过本模块自行拼装候选包记录。
+- M3 追加签名/审批字段用 `ALTER TABLE map_package ADD COLUMN ...`,新列可空,不影响已有 READY/FAILED 行。
 
 ## 启动方式
 
