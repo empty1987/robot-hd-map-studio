@@ -7,7 +7,7 @@ JSON 键统一 camelCase(与内部契约文档、Java DTO 一致):Python 字段�
 (snapshotId / pointCloudMeta / boundingBox / minX / blockingCount / byLayer)。
 populate_by_name=True 允许构造时用字段名(测试代码用字段名构造)。
 """
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 
@@ -79,4 +79,4 @@ class BuildResponse(CamelModel):
     # 失败(issues 非空)时 osm_object_key/lanelet2_sha256 为 None
     osm_object_key: str | None = None
     lanelet2_sha256: str | None = None
-    issues: list[ValidationIssueModel] = []  # 非空表示 LL2-4xx 失败,未产出 .osm
+    issues: list[ValidationIssueModel] = Field(default_factory=list)  # 非空表示 LL2-4xx 失败,未产出 .osm

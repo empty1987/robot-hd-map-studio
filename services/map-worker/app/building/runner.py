@@ -10,10 +10,11 @@ from app.building.packaging import compute_sha256, upload_osm
 from app.building.stitching import stitch_channels
 from app.building.verifier import verify_osm
 from app.features import parse_features
+from app.models import PointCloudMeta
 
 
-def run_build(snapshot_content: str, point_cloud_meta, validation_run_id: str,
-              snapshot_id: str) -> dict:
+def run_build(snapshot_content: str, point_cloud_meta: PointCloudMeta,
+              validation_run_id: str, snapshot_id: str) -> dict:
     """返回 {osm_object_key, lanelet2_sha256, issues}。issues 非空=失败不产出。
 
     Args:
