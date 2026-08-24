@@ -11,7 +11,7 @@ ID 分段(三段不重叠,继承 stitching):
 """
 import xml.etree.ElementTree as ET
 
-from app.building.stitching import StitchResult, StitchedLanelet
+from app.building.stitching import StitchResult
 
 
 def write_osm(result: StitchResult) -> str:
