@@ -42,12 +42,26 @@ def test_lanelet含左右bound_member():
     assert "right" in roles
 
 
-def test_both方向生成两relation互指adjacent():
+def test_both方向生成两lanelet互指adjacent():
     result = stitch_channels([_channel("ch-A", [[0, 0, 0], [10, 0, 0]], direction="BOTH")])
     xml = write_osm(result)
     root = ET.fromstring(xml)
-    rels = root.findall("relation")
-    assert len(rels) == 2
-    for rel in rels:
+    # 仅取 lanelet relation(regulatory_element 是地图级 relation,非 lanelet)
+    lanelet_rels = [r for r in root.findall("relation")
+                    if {t.get("k"): t.get("v") for t in r.findall("tag")}.get("type") == "lanelet"]
+    assert len(lanelet_rels) == 2
+    for rel in lanelet_rels:
         tags = {t.get("k"): t.get("v") for t in rel.findall("tag")}
         assert "adjacentLeft" in tags or "adjacentRight" in tags
+
+
+def test_regulatory_element存在():
+    """R-SCAN-2:有 lanelet 时 osm_writer 追加最小 regulatory_element(满足 LL2-403)。"""
+    result = stitch_channels([_channel("ch-A", [[0, 0, 0], [10, 0, 0]])])
+    xml = write_osm(result)
+    root = ET.fromstring(xml)
+    reg_rels = [r for r in root.findall("relation")
+                if {t.get("k"): t.get("v") for t in r.findall("tag")}.get("type") == "regulatory_element"]
+    assert len(reg_rels) == 1
+    tags = {t.get("k"): t.get("v") for t in reg_rels[0].findall("tag")}
+    assert tags.get("subtype") == "traffic_light"
