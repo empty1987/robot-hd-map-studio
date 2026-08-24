@@ -72,7 +72,7 @@ class ApprovalApiIntegrationTest {
     }
 
     /** 建包结果:包 ID 与其所属会话 ID(会话状态断言需要后者)。 */
-    private record BuiltPackage(UUID packageId, String sessionId) {}
+    private record BuiltPackage(UUID packageId, String sessionId, String pointCloudSha256) {}
 
     /**
      * 走完整链路建出真实候选包,返回其 id。
@@ -115,7 +115,12 @@ class ApprovalApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         return new BuiltPackage(
-                UUID.fromString(objectMapper.readTree(buildBody).get("id").asText()), sessionId);
+                UUID.fromString(objectMapper.readTree(buildBody).get("id").asText()),
+                sessionId,
+                // 包响应的 pointCloudSha256 从资产 sha256 复制(M2-6 已精确断言此复制关系),
+                // 作为哈希链对照源:manifest 的 pointCloudSha256 应与之相等,证明 manifest
+                // 从包行读值而非快照自报——哈希链第 4 环端到端贯通。
+                objectMapper.readTree(buildBody).get("pointCloudSha256").asText());
     }
 
     /** 只要包 ID 时的便捷包装。 */
@@ -149,18 +154,26 @@ class ApprovalApiIntegrationTest {
                 .isTrue();
     }
 
-    /** 哈希链贯通:manifest 的 pointCloudSha256 必须等于资产 sha256。 */
+    /**
+     * 哈希链贯通:manifest 的 pointCloudSha256 必须等于资产 sha256(spec 9.3 末行)。
+     *
+     * <p>断言方式:manifest.pointCloudSha256 == 包响应的 pointCloudSha256。后者从资产
+     * sha256 复制(M2-6 {@code build_returnsReadyPackageWithHashChainFromAsset} 已精确
+     * 断言此复制关系),故相等即等价于"== 资产 sha256";且证明 manifest 从包行读值
+     * 而非快照自报。仅断言"非空"无法防回归(若误改为从快照读取,非空仍通过)。
+     */
     @Test
     void approvedManifestCarriesFullHashChain() throws Exception {
-        UUID pkgId = buildPackageAndGetId();
+        BuiltPackage built = buildPackage();
         String token = JwtTestSupport.tokenFor(jwtService, "dm-1", "DEPLOYMENT_MANAGER");
 
-        mockMvc.perform(post("/api/v1/map-packages/" + pkgId + "/approval")
+        mockMvc.perform(post("/api/v1/map-packages/" + built.packageId() + "/approval")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"decision\":\"APPROVED\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.manifest.pointCloudSha256").isNotEmpty())
+                // 哈希链核心断言:manifest.pointCloudSha256 == 包行值(资产 sha256 副本)
+                .andExpect(jsonPath("$.manifest.pointCloudSha256").value(built.pointCloudSha256()))
                 .andExpect(jsonPath("$.manifest.lanelet2Sha256").isNotEmpty())
                 .andExpect(jsonPath("$.manifest.robotModel").isNotEmpty())
                 .andExpect(jsonPath("$.manifest.schemaVersion").value("1.0"));
