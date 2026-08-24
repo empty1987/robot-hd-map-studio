@@ -106,6 +106,49 @@ class PackageServiceTest {
     /** map-worker 系统故障(网络/超时/5xx):不落库,直接向上抛(裁决 R3)。 */
     @Test
     void build_throwsWhenMapWorkerCallFails() {
+        stubBuildContext();
+        when(mapWorkerClient.build(any())).thenThrow(new MapWorkerCallException("超时", new RuntimeException()));
+
+        var service = newService();
+        assertThatThrownBy(() -> service.build(validationRunId))
+                .isInstanceOf(MapWorkerCallException.class);
+        // 系统故障不落库(裁决 R3):绝不能 save 任何记录
+        org.mockito.Mockito.verify(packageRepository, never()).save(any());
+    }
+
+    /**
+     * 成功构建:产出 READY MapPackage,且 pointCloudSha256 必须等于构建时刻
+     * PointCloudAsset.sha256(哈希链不变量——从资产复制,非快照 JSON 自报值)。
+     *
+     * <p>这是哈希链闭环第 4 环的精确断言:仅断言"非空"无法防回归(若有人误改为
+     * 从快照 source.pointCloudSha256 读取,非空断言仍通过),必须断言等于资产值。
+     */
+    @Test
+    void build_returnsReadyPackageWithHashChainFromAsset() {
+        stubBuildContext();
+        when(mapWorkerClient.build(any())).thenReturn(new BuildResponse(
+                "s3://lanelet2/run/snap.osm", "a".repeat(64), List.of()));
+
+        var service = newService();
+        MapPackage result = service.build(validationRunId);
+
+        assertThat(result.getStatus()).isEqualTo(MapPackage.StatusEnum.READY);
+        // 哈希链核心断言:pointCloudSha256 == 构建时刻资产 sha256(stubBuildContext 里 asset.setSha256("c".repeat(64)))
+        assertThat(result.getPointCloudSha256()).isEqualTo("c".repeat(64));
+        assertThat(result.getOsmObjectKey()).isEqualTo("s3://lanelet2/run/snap.osm");
+        assertThat(result.getLanelet2Sha256()).isEqualTo("a".repeat(64));
+        assertThat(result.getIssues()).isEmpty();
+        org.mockito.Mockito.verify(packageRepository).save(any());
+    }
+
+    /**
+     * 共享装配:幂等未命中 + 校验 PASSED + 快照/资产/manifest 桩。
+     *
+     * <p>asset.sha256 设为 "c".repeat(64),manifestUri 指向桩 manifest。
+     * 两个 happy-path 系列测试(worker 抛异常 / worker 成功)共用此装配,
+     * 仅在 mapWorkerClient.build 桩上分歧。提取以消除重复装配(技术债清理 MEDIUM-1)。
+     */
+    private void stubBuildContext() {
         when(packageRepository.findByValidationRunId(validationRunId)).thenReturn(Optional.empty());
         var run = new ValidationRunEntity(validationRunId, revisionId, snapshotId,
                 "2026.1", "PASSED", null, Instant.now(), Instant.now());
@@ -124,14 +167,6 @@ class PackageServiceTest {
                 BigDecimal.valueOf(0.0), BigDecimal.valueOf(0.0), BigDecimal.valueOf(0.0),
                 BigDecimal.valueOf(10.0), BigDecimal.valueOf(10.0), BigDecimal.valueOf(5.0)));
         when(manifestService.readManifest("s3://bucket/manifest.json")).thenReturn(manifest);
-
-        when(mapWorkerClient.build(any())).thenThrow(new MapWorkerCallException("超时", new RuntimeException()));
-
-        var service = newService();
-        assertThatThrownBy(() -> service.build(validationRunId))
-                .isInstanceOf(MapWorkerCallException.class);
-        // 系统故障不落库(裁决 R3):绝不能 save 任何记录
-        org.mockito.Mockito.verify(packageRepository, never()).save(any());
     }
 
     /** 用真实 ObjectMapper 解析的合法快照 JSON,含 source 段(assetId/srid/origin/sha256)。 */
