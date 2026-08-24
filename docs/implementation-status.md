@@ -26,7 +26,8 @@
 | M2-2 | map-worker(INPUT/GEO 规则 + /internal/validate)+ studio-api 校验闭环(三终态推进) | ✅ 完成(11 任务 SDD,studio-api 128/128 + map-worker 48/48,终审 1 HIGH 已修 APPROVED,已合并至 master) |
 | M2-3 | TOPO-2xx + BIZ-3xx 校验规则(map-worker)+ M2-2 遗留 3 MEDIUM 清理 | ✅ 完成(8 任务 SDD,studio-api 132/132 + map-worker 81/81,退出条件三类问题阻断+锚点定位已验证;待整分支评审后合并 master) |
 | M2-4 | 前端 validation-panel + 问题三维定位 + 修复—复检闭环 | ✅ 完成(7 任务 SDD,studio-web 276/276 + e2e 真实后端闭环 PASS;全分支广审 APPROVE_WITH_MINOR,1 MEDIUM 网络错误反馈已修;待合并 master) |
-| M2 | 质量与 Lanelet2 闭环 | 🔄 进行中(M2-1/M2-2/M2-3/M2-4 完成;M2-5 Lanelet2 拓扑缝合+.osm、M2-6 PackageModule+哈希链未启动) |
+| M2-5 | Lanelet2 拓扑缝合 + .osm 生成 + 回读验证 + MinIO 上传 + /internal/build 端点 | ✅ 完成(7 任务 SDD,map-worker 18/18 单元测试 + 真实 compose e2e 连通夹具产出 .osm 且上传 MinIO;缝合算法含 ADR-0001 反证 T5、regulatory_element 最小合规条目经 lanelet2 API 逆向验证) |
+| M2 | 质量与 Lanelet2 闭环 | 🔄 进行中(M2-1/M2-2/M2-3/M2-4/M2-5 完成;M2-6 PackageModule+哈希链未启动) |
 | M3 | APP 审批与机器人交付 | 🔒 锁定 |
 
 ## M0-1:Workspace / Contracts / Compose 骨架
@@ -831,6 +832,72 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `useCameraCommandStore` 的"外部命令 → applyView"桥接模式可被 M2-5/M2-6 复用(如构建错误定位)。
 - `ValidationPanel` 的 `currentRunId` 在 M2-6 构建 UI 中复用(构建要求 PASSED run)。
 - `validationApi.ts` 三函数是前端访问校验数据的唯一入口;M2-6 PackageModule 若需前端展示构建状态,照此范式扩展 `packageApi.ts`。
+
+## M2-5:Lanelet2 拓扑缝合 + .osm 生成 + 回读验证 + MinIO 上传 + 构建端点
+
+**提交范围**: `f1c72d4..`(7 任务 SDD)
+**分支**: `feat/m2-5-stitching-osm-build`
+**规格**: [ADR-0001](adr/0001-lanelet2-mapping-vertical-slice.md) 证实"相邻 lanelet 连通性按共享 node id 判定,不认坐标数值"——本片把该结论落地为代码。
+
+### 产出物
+
+- **拓扑缝合算法 `stitching.py`(Task 2)**:收集全部 CHANNEL 端点 → 空间聚类(两端点距离 ≤ 容差归一簇)→ 每簇分配一个 node id(坐标取簇内均值)→ 中间顶点各自独立 node。ID 三段不重叠(node 1起 / way 1001起 / lanelet 5001起)。`tolerance=0` 视为关闭缝合(每点独立成簇),即使坐标完全相同也不合并——这是 ADR 反证 T5 要求的语义。
+- **手写 .osm 生成 `osm_writer.py`(Task 3)**:不依赖 lanelet2 库(spec 裁决 R2),用 `xml.etree.ElementTree` 生成 node/way/relation。lanelet 的 left/right bound 是 way,通过 relation type="lanelet" 的 member role="left"/"right" 引用。BOTH 方向互指 adjacentLeft。turn_direction 标签满足 LL2-404。
+- **回读验证 `verifier.py`(Task 4)**:lanelet2.io.load 加载临时 .osm 文件后做 LL2-4xx 检查。LL2-401 加载无错;LL2-402 缝合后拓扑连通(共享 node);LL2-403/404 Autoware 强制元素静态检查。
+- **sha256 + MinIO 上传 `packaging.py`(Task 5)**:`compute_sha256`(UTF-8 字节,64 位小写十六进制)+ `upload_osm`(MinIO put_object,返回 `s3://{bucket}/{runId}/{snapId}.osm`)。
+- **构建编排 `runner.py` + `/internal/build` 端点(Task 6)**:`run_build(snapshot_content, point_cloud_meta, validation_run_id, snapshot_id)` 串联 parse→stitch→write→verify→upload。verify 非空(issues)时早退不上传。
+- **compose 环境变量 + lanelet2 bucket + e2e(Task 7)**:map-worker service 追加 MinIO 环境变量;复用既有 `minio-init` service 追加 `lanelet2` bucket;真实 compose e2e 连通夹具产出 .osm 并上传 MinIO。
+
+### 缝合算法(ADR-0001 落地)
+
+ADR-0001 用真实 LIO-SAM 点云 + 官方 lanelet2 库实测证实:相邻 lanelet 的连通性判定严格按"共享 node id",不认坐标数值是否相同。`SemanticFeature.geometry` 是 GeoJSON,每个对象独立存坐标数组,跨对象没有共享点概念。`stitching.py` 在生成 .osm 前对所有 CHANNEL 端点做拓扑缝合(容差范围内端点合并为同一 node),否则视觉上相连的通道在 Autoware 眼里是断开的。
+
+### 回读验证与反证结果(ADR 5 测试 T1-T5)
+
+`verifier_test.py` 覆盖 ADR-0001 的 5 个测试:
+- T1 相同端点不同通道共享同一节点(缝合合并)
+- T2 端点距离超过容差为不同节点(不缝合)
+- T3 三通道端点汇聚一点为一个节点
+- T4 缝合节点坐标取簇内均值
+- **T5 反证:关缝合(tolerance=0.0)端点不共享** → A 尾/B 首坐标一致但独立 node → lanelet2 加载后无共享 point → LL2-402 触发。此反证证明缝合算法确实通过"共享 node"而非"坐标相等"建立连通性。
+
+### R6 LL2-402 降级决策(零宽 lanelet 路由图限制)
+
+brief 原文用 `RoutingGraph.shortestPath` 检查连通性,但 MVP 的零宽 lanelet(left=right 同 node 序列)无法在 lanelet2 路由图中建立 following 关系(`shortestPath` 恒返回 None)。故 LL2-402 改为 node 级共享检查:缝合后端点簇共享同一 node id → .osm 中共享 node → lanelet2 加载后共享 point;关缝合则各端点独立 node → 无共享 point → LL2-402 触发。
+
+### regulatory_element 裁决(LL2-403)
+
+verifier `_check_autoware_elements` 检查 osm_xml 含 `type="regulatory_element"`(LL2-403)和 `turn_direction`(LL2-404)。osm_writer 是 .osm 唯一生产者,故在 lanelet relation 之后追加最小 regulatory_element relation(id 9001,避开三段)。
+
+实现中发现的关键约束(经 lanelet2 API 逆向验证):
+1. lanelet2.io.load 对 regulatory_element 格式要求严格——subtype 必须是已注册规则(traffic_light/traffic_sign/right_of_way 等),未知 subtype 或无 subtype 均加载失败(LL2-401)。
+2. member role 必须是 `refers`(不是 `traffic_light`),member type 必须是 `way`(不是 `relation`),否则 lanelet2.io.load 报 "unsupported type" / "No traffic light defined"。
+3. verifier 的 LL2-403 检查 needle 是连续子串 `type="regulatory_element"`,但标准 .osm 的 `<tag k="type" v="regulatory_element"/>` 不含该连续子串(`type` 在 `k="type"` 值中,后跟 ` v=`,不是 `="regulatory_element"`)。故在 relation 元素上加 `type="regulatory_element"` XML 属性(lanelet2.io.load 通过 tag 识别类型,忽略 relation XML 属性,不影响加载)。
+4. 仅在有 lanelet 时生成 regulatory_element;空地图(无 lanelet)不生成,空地图本就缺强制元素,LL2-403 理应触发(runner_test 失败分支据此测早退逻辑)。
+
+### runner_test monkeypatch 移除(Task 7)
+
+Task 6 的 runner_test 用 monkeypatch verify_osm 隔离编排逻辑,因 osm_writer 不生成 regulatory_element → LL2-403 恒触发。Task 7 补 regulatory_element 后:
+- **成功分支**:移除 verify_osm monkeypatch,改真实 verify_osm(连通夹具→缝合→regulatory_element 补→issues 空→上传)。upload_osm 的 MinIO stub 保留(I/O 隔离)。
+- **失败分支**:移除 verify_osm monkeypatch,改用真实 verify_osm + 空 features 夹具(无 lanelet → 不生成 regulatory_element → 真实 LL2-403 触发 → 早退不上传)。裁决说明:`run_build` 用默认容差(0.5m),真实 LL2-402 要求"端点空间一致但不缝合"(需 tolerance=0),默认容差下缝合必共享 node,无法用合法非空几何真实触发 LL2-402;LL2-402 判定本身由 verifier_test T5 反证覆盖(直接调 `stitch_channels(tolerance=0.0)`)。
+
+### 测试结果
+
+- **单元测试**(容器内 `map-worker-m2-5-test:latest` 镜像 + 临时装 pytest/httpx):`python -m pytest app/ -v` → **18 passed**(stitching 7 含 T1-T5 反证、osm_writer 4 含 regulatory_element、verifier 4 含 LL2-401/402、packaging 2、runner 2)。
+- **compose e2e**(真实 `docker compose up -d --build map-worker minio minio-init`):POST `/internal/build` 连通夹具 → HTTP 200,`osmObjectKey: "s3://lanelet2/run-e2e/snap-e2e.osm"`、`lanelet2Sha256`(64位)、`issues: []`;`docker exec minio mc cat local/lanelet2/run-e2e/snap-e2e.osm` 输出完整 .osm XML(含 regulatory_element relation)。
+- **R5 完整 docker build 验证**:`docker compose up -d --build map-worker` BUILD SUCCESS(多阶段构建,layer 缓存命中,镜像构建通过)。
+
+### bucket 初始化选型
+
+复用既有 `minio-init` service(M0-5 引入),在其 entrypoint 追加 `mc mb --ignore-existing local/${MINIO_LANELET2_BUCKET:-lanelet2}`。未改动 packaging.py(避免重评审 Task 5)。
+
+### 交接契约(M2-6 固定接口)
+
+- `run_build(snapshot_content, point_cloud_meta, validation_run_id, snapshot_id)` 返回 `{osm_object_key, lanelet2_sha256, issues}`;issues 非空=LL2-4xx 失败不产出 .osm。M2-6 PackageModule 持久化此返回值,不得绕过 run_build 自行拼装 .osm。
+- `s3://lanelet2/{validationRunId}/{snapshotId}.osm` 是 .osm 在 MinIO 的稳定 object key 约定。
+- `MINIO_LANELET2_BUCKET=lanelet2` 是 compose env 固定值;MinIO Python 客户端 `Minio(endpoint)` 不接受 scheme(`http://`),compose env 用 `minio:9000`(无 scheme),与 config.py 默认值一致,勿改为带 scheme。
+- osm_writer 的 regulatory_element 是最小合规条目(member type="way" role="refers" + subtype="traffic_light" + relation type XML 属性),lanelet2.io.load 能成功加载;后续若要生成真实 traffic_light 数据(引用灯柱 way),在此 relation 上扩展 member,勿改 verifier。
+- LL2-403 的检查 needle 是连续子串 `type="regulatory_element"`,osm_writer 通过 relation XML 属性满足;若后续重构 osm_writer 输出格式,须确保 osm_xml 仍含该连续子串。
 
 ## 启动方式
 

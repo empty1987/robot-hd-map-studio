@@ -101,11 +101,20 @@ services:
       dockerfile: services/map-worker/Dockerfile
     environment:
       - PORT=4001
+      # MinIO(map-worker 上传 .osm 用,spec 裁决 R4)。
+      # 注意:Python minio 客户端 Minio(endpoint) 不接受 scheme(http://),
+      # 含 scheme 会抛 InvalidEndpointError,故这里用 "minio:9000"(无 scheme),
+      # 与 config.py 默认值一致。studio-api/asset-worker 用 http://minio:9000
+      # 是因 Java 客户端接受 scheme,两者各自客户端格式要求不同。
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-minioadmin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-minioadmin}
+      - MINIO_LANELET2_BUCKET=lanelet2
       # 端点容差等阈值走默认值,需要覆盖时在此加 env
     ports:
       - "4001:4001"
     depends_on:
-      studio-api:
+      minio:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:4001/health"]
@@ -127,7 +136,8 @@ services:
       /bin/sh -c "
       mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD} &&
       mc mb --ignore-existing local/${MINIO_BUCKET} &&
-      echo 'Bucket ${MINIO_BUCKET} ready.'
+      mc mb --ignore-existing local/${MINIO_LANELET2_BUCKET:-lanelet2} &&
+      echo 'Buckets ${MINIO_BUCKET}, ${MINIO_LANELET2_BUCKET:-lanelet2} ready.'
       "
     restart: "no"
 
