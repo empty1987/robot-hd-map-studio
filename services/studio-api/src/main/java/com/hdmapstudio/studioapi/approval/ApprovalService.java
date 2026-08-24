@@ -188,10 +188,6 @@ public class ApprovalService {
     private MapPackageManifest buildManifest(
             MapPackageEntity pkg, UUID sessionId, String decidedBy, Instant decidedAt) {
         var ctx = sessionService.getProjectContext(sessionId);
-        var run = validationRunRepository.findById(pkg.getValidationRunId())
-                .orElseThrow(() -> new ApiException(
-                        ErrorCode.VALIDATION_RUN_NOT_FOUND, HttpStatus.INTERNAL_SERVER_ERROR,
-                        "候选包指向的校验运行不存在"));
 
         var coord = new CoordinateReference();
         coord.setSrid(ctx.srid());
@@ -209,7 +205,9 @@ public class ApprovalService {
         m.setCoordinateReference(coord);
         m.setRobotModel(ctx.robotModel());
         m.setValidationRunId(pkg.getValidationRunId());
-        m.setValidationRuleSetVersion(run.getRuleSetVersion());
+        // spec 6.2 数据来源表:validationRuleSetVersion 来自 map_package.rule_set_version,
+        // 不从 validation_run 行读取(两值同源 RULE_SET_VERSION 常量,但数据源应对齐 spec)
+        m.setValidationRuleSetVersion(pkg.getRuleSetVersion());
         m.setDecidedBy(decidedBy);
         m.setDecidedAt(decidedAt.atOffset(ZoneOffset.UTC));
         return m;
