@@ -151,6 +151,9 @@ public class ValidationService {
         run.setStartedAt(Instant.now());
         runRepository.save(run);
 
+        // 会话状态推进:EDITING → VALIDATING(幂等,非 EDITING 时静默跳过)
+        sessionService.markValidating(sessionId);
+
         return toApiModel(run, snapshotHash);
     }
 
@@ -248,6 +251,14 @@ public class ValidationService {
             var entities = resp.issues() == null ? java.util.List.<MapWorkerResponse.Issue>of()
                     : resp.issues();
             issueRepository.saveAll(entities.stream().map(i -> toEntity(runId, i)).toList());
+            // 有阻塞项 → 会话退回 EDITING 供修复;PASSED 不在此推进
+            // (READY_FOR_APPROVAL 由 PackageService 在包构建成功后推进,见蓝图 8.1)
+            if (STATUS_BLOCKED.equals(status)) {
+                UUID sessionId = revisionService
+                        .getRevisionOrThrow(run.getRevisionId())
+                        .getSessionId();
+                sessionService.markValidationBlocked(sessionId);
+            }
             return getValidationRunOrThrow(runId); // 返回最新 run(含 summary/issues 可后续查)
         });
     }
