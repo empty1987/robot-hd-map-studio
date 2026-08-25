@@ -176,7 +176,9 @@ class ApprovalApiIntegrationTest {
                 .andExpect(jsonPath("$.manifest.pointCloudSha256").value(built.pointCloudSha256()))
                 .andExpect(jsonPath("$.manifest.lanelet2Sha256").isNotEmpty())
                 .andExpect(jsonPath("$.manifest.robotModel").isNotEmpty())
-                .andExpect(jsonPath("$.manifest.schemaVersion").value("1.0"));
+                // M3-B:schemaVersion 升至 1.1 并写入 autowareCompatibility 占位值(spec 3.3)
+                .andExpect(jsonPath("$.manifest.schemaVersion").value("1.1"))
+                .andExpect(jsonPath("$.manifest.autowareCompatibility").value("autoware.universe 1.0-mvp"));
     }
 
     /** 批准后会话推进到 APPROVED —— 状态机末环的端到端证明。 */

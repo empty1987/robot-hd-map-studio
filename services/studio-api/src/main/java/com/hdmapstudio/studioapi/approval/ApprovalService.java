@@ -52,7 +52,8 @@ public class ApprovalService {
 
     private static final String DECISION_APPROVED = "APPROVED";
     private static final String DECISION_REJECTED = "REJECTED";
-    private static final String MANIFEST_SCHEMA_VERSION = "1.0";
+    // M3-B:引入 autowareCompatibility 字段,manifest schema 升至 1.1
+    private static final String MANIFEST_SCHEMA_VERSION = "1.1";
 
     private final ApprovalRepository approvalRepository;
     private final MapPackageRepository packageRepository;
@@ -204,6 +205,9 @@ public class ApprovalService {
         m.setLanelet2Sha256(pkg.getLanelet2Sha256());
         m.setCoordinateReference(coord);
         m.setRobotModel(ctx.robotModel());
+        // M3-B:autowareCompatibility 占位值(M3-B 无真实 Autoware 版本检测)。
+        // 在签名范围内,release-agent 验签后据此校验目标兼容性。spec 3.3 schemaVersion 1.1。
+        m.setAutowareCompatibility("autoware.universe 1.0-mvp");
         m.setValidationRunId(pkg.getValidationRunId());
         // spec 6.2 数据来源表:validationRuleSetVersion 来自 map_package.rule_set_version,
         // 不从 validation_run 行读取(两值同源 RULE_SET_VERSION 常量,但数据源应对齐 spec)
