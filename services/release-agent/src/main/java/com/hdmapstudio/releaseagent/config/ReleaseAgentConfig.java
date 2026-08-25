@@ -35,8 +35,11 @@ public class ReleaseAgentConfig {
             @Value("${minio.endpoint:http://minio:9000}") String endpoint,
             @Value("${minio.access-key:hdmap_minio}") String accessKey,
             @Value("${minio.secret-key:hdmap_minio_dev_password}") String secretKey) {
+        // 显式配 region(与 studio-api MinioConfig 一致):minio-java SDK 未配 region 时
+        // 会为自动探测 bucket region 发起 HeadBucket 网络请求,显式传入可跳过该探测。
         return MinioClient.builder()
                 .endpoint(endpoint)
+                .region("us-east-1")
                 .credentials(accessKey, secretKey)
                 .build();
     }
