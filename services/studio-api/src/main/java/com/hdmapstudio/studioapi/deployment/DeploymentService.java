@@ -156,7 +156,7 @@ public class DeploymentService {
         // 触发 release-agent(仅 CREATED 状态)。既有工单若为 CREATED(trigger 之前失败)也重试。
         if ("CREATED".equals(job.getStatus())) {
             var req = new DeploymentTriggerRequest(
-                    job.getId(), mapPackageId,
+                    job.getId(), mapPackageId, pkg.getOsmObjectKey(),
                     approval.getManifestJson(), approval.getSignature(), approval.getSigningKeyId());
             req.setPreviousStablePackageId(job.getPreviousStablePackageId());
 

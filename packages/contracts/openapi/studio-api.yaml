@@ -881,7 +881,7 @@ components:
     DeploymentTriggerRequest:
       type: object
       description: studio-api 触发 release-agent 执行发布的内部请求
-      required: [deploymentJobId, mapPackageId, manifestJson, signature, signingKeyId]
+      required: [deploymentJobId, mapPackageId, osmObjectKey, manifestJson, signature, signingKeyId]
       properties:
         deploymentJobId:
           type: string
@@ -889,6 +889,9 @@ components:
         mapPackageId:
           type: string
           format: uuid
+        osmObjectKey:
+          type: string
+          description: 候选包 .osm 文件在对象存储中的 key,供 release-agent 拉取做哈希校验与原子安装
         previousStablePackageId:
           type: string
           format: uuid
