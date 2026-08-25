@@ -30,4 +30,20 @@ public interface DeploymentJobRepository extends CrudRepository<DeploymentJobEnt
             WHERE status = 'DEPLOYING' AND triggered_at < :threshold
             """)
     List<DeploymentJobEntity> findDeployingJobsOlderThan(@Param("threshold") Instant threshold);
+
+    /**
+     * 查指定会话最近一条 DELIVERED 工单(固化回滚源用)。
+     *
+     * <p>建单时查"当前稳定包":最近一次发布成功的工单的 current_stable_package_id,
+     * 固化为新工单的 previous_stable_package_id(永不改变)。首次发布无 DELIVERED
+     * 工单 → 返回 empty,previous 为 NULL。
+     */
+    @Query("""
+            SELECT * FROM deployment_job
+            WHERE map_session_id = :sessionId AND status = 'DELIVERED'
+            ORDER BY completed_at DESC
+            LIMIT 1
+            """)
+    Optional<DeploymentJobEntity> findTopDeliveredByMapSessionIdOrderByCompletedAtDesc(
+            @Param("sessionId") UUID sessionId);
 }
