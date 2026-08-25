@@ -603,6 +603,76 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /deployment-jobs:
+    post:
+      tags: [deployment]
+      summary: 建单并触发发布(DEPLOYMENT_MANAGER)
+      operationId: createDeploymentJob
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDeploymentJobRequest"
+      responses:
+        "200":
+          description: 工单已创建或已存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeploymentJob"
+        "409":
+          description: 包非 READY/无 APPROVED 决议/会话非 APPROVED
+        "403":
+          description: 非 DEPLOYMENT_MANAGER
+
+  /deployment-jobs/{deploymentJobId}:
+    get:
+      tags: [deployment]
+      summary: 查工单状态
+      operationId: getDeploymentJob
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: deploymentJobId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 工单详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeploymentJob"
+        "404":
+          description: 工单不存在
+
+  /gateway/deployment-receipts:
+    post:
+      tags: [deployment]
+      summary: 接收发布回执(ROBOT_GATEWAY,幂等)
+      operationId: reportDeploymentReceipt
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeploymentReceiptRequest"
+      responses:
+        "200":
+          description: 回执已处理或幂等跳过
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeploymentJob"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -716,7 +786,121 @@ components:
         - APPROVAL_NOT_ALLOWED
         - APPROVAL_REASON_REQUIRED
         - SIGNING_KEY_UNAVAILABLE
+        - DEPLOYMENT_NOT_ALLOWED
+        - DEPLOYMENT_JOB_NOT_FOUND
+        - DEPLOYMENT_ALREADY_FINALIZED
         - INTERNAL_ERROR
+
+    DeploymentResult:
+      type: string
+      description: 发布执行结果(回执)
+      enum:
+        - SUCCESS
+        - LOAD_FAILED
+        - TIMEOUT
+
+    DeploymentJobStatus:
+      type: string
+      description: 发布工单状态机
+      enum:
+        - CREATED
+        - DEPLOYING
+        - DELIVERED
+        - ROLLBACK_REQUESTED
+        - FAILED
+
+    DeploymentJob:
+      type: object
+      description: 发布工单
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        mapPackageId:
+          type: string
+          format: uuid
+        mapSessionId:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          $ref: "#/components/schemas/DeploymentJobStatus"
+          readOnly: true
+        previousStablePackageId:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        currentStablePackageId:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        result:
+          $ref: "#/components/schemas/DeploymentResult"
+          nullable: true
+          readOnly: true
+        triggeredAt:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+
+    CreateDeploymentJobRequest:
+      type: object
+      required: [mapPackageId]
+      properties:
+        mapPackageId:
+          type: string
+          format: uuid
+
+    DeploymentReceiptRequest:
+      type: object
+      required: [deploymentJobId, result]
+      properties:
+        deploymentJobId:
+          type: string
+          format: uuid
+        result:
+          $ref: "#/components/schemas/DeploymentResult"
+        payload:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+    DeploymentTriggerRequest:
+      type: object
+      description: studio-api 触发 release-agent 执行发布的内部请求
+      required: [deploymentJobId, mapPackageId, manifestJson, signature, signingKeyId]
+      properties:
+        deploymentJobId:
+          type: string
+          format: uuid
+        mapPackageId:
+          type: string
+          format: uuid
+        previousStablePackageId:
+          type: string
+          format: uuid
+          nullable: true
+        manifestJson:
+          type: string
+          description: map_approval 生效行的 manifest_json 原文(验签输入,不重新序列化)
+        signature:
+          type: string
+          description: Ed25519 签名 base64
+        signingKeyId:
+          type: string
 
     ApiError:
       type: object
@@ -1277,6 +1461,9 @@ components:
           $ref: "#/components/schemas/CoordinateReference"
         robotModel:
           type: string
+        autowareCompatibility:
+          type: string
+          description: 本包验证过的 Autoware 目标版本(M3-B 起,schemaVersion 1.1)
         validationRunId:
           type: string
           format: uuid

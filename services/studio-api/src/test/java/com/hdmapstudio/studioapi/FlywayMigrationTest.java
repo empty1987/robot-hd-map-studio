@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.hdmapstudio.studioapi.support.PostgresTestContainerConfig;
+import java.util.Set;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -123,6 +124,41 @@ class FlywayMigrationTest {
     }
 
     /**
+     * V7 迁移断言:deployment_job 表在迁移完成后存在。
+     *
+     * <p>单独成测(不复用 {@link #expectedTablesExistAfterMigration()} 的 Connection 内联查询),
+     * 以便 V7 迁移缺失时失败点精确定位到本测试,而非让聚合断言一起红。
+     */
+    @Test
+    void deploymentJobTableExistsAfterMigration() {
+        assertThat(tablesAfterMigration()).contains("deployment_job");
+    }
+
+    /**
+     * V7 迁移断言:deployment_job 的 CHECK 约束 {@code chk_deployment_job_stable_packages} 真的生效。
+     *
+     * <p>CHECK 约束锁死状态机不变量:DELIVERED 时 current_stable_package_id 必须等于
+     * map_package_id(候选包成为新稳定包);CREATED/DEPLOYING/ROLLBACK_REQUESTED 时
+     * current_stable_package_id 必须为 NULL;FAILED 时必须回滚到 previous_stable_package_id。
+     * 约束写错(例如拼错列名、逻辑写反)PostgreSQL 不会报错,只能靠行为测试捕获。
+     *
+     * <p>插入 deployment_job 需先有合法 map_package + map_session 行(外键约束)。
+     * 此处复用 {@link #createValidMapPackageRow()} 建出完整 FK 链路,再反查关联
+     * 取得 map_session_id,确保失败只能来自 CHECK 而非外键。
+     */
+    @Test
+    void deploymentJobCheckConstraintRejectsInvalidRows() {
+        DeploymentFixture fixture = createValidDeploymentFixture();
+        UUID jobId = UUID.randomUUID();
+
+        // status=DELIVERED 但缺 current_stable_package_id(应 = map_package_id) —— CHECK 必须拒绝
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO deployment_job (id, map_package_id, map_session_id, status) VALUES (?,?,?,?)",
+                jobId, fixture.packageId(), fixture.sessionId(), "DELIVERED"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    /**
      * 造一条真实可用的 {@code map_package} 行(完整 FK 链路),供 CHECK 约束测试使用。
      *
      * <p>各表 NOT NULL 列见 V1/V2/V4/V5 迁移文件。{@code map_package_id} 必须是
@@ -137,13 +173,17 @@ class FlywayMigrationTest {
                 VALUES ('site-1', 'robot-x', 4326, 0, 0, 0) RETURNING id
                 """,
                 (rs, n) -> rs.getObject("id", UUID.class));
+        // sha256 唯一约束(uq_point_cloud_asset_sha256):多个测试方法各调一次本方法,
+        // 硬编码固定值会撞唯一键。用两个 UUID 拼成 64 hex,保证每次唯一。
+        String assetSha256 = UUID.randomUUID().toString().replace("-", "")
+                + UUID.randomUUID().toString().replace("-", "");
         UUID assetId = jdbcTemplate.queryForObject(
                 """
                 INSERT INTO point_cloud_asset (sha256, raw_uri, srid, origin_x, origin_y, origin_z, captured_at)
-                VALUES ('a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2',
-                        's3://raw/fixture.las', 4326, 0, 0, 0, now()) RETURNING id
+                VALUES (?, 's3://raw/fixture.las', 4326, 0, 0, 0, now()) RETURNING id
                 """,
-                (rs, n) -> rs.getObject("id", UUID.class));
+                (rs, n) -> rs.getObject("id", UUID.class),
+                assetSha256);
         UUID sessionId = jdbcTemplate.queryForObject(
                 "INSERT INTO map_session (project_id) VALUES (?) RETURNING id",
                 (rs, n) -> rs.getObject("id", UUID.class),
@@ -177,5 +217,38 @@ class FlywayMigrationTest {
                 """,
                 packageId, validationRunId, revisionId, assetId);
         return packageId;
+    }
+
+    /** 建链辅助:同时返回 map_package_id 与关联的 map_session_id,供 deployment_job 测试用。 */
+    private record DeploymentFixture(UUID packageId, UUID sessionId) {}
+
+    /**
+     * 造一条真实可用的 {@code map_package} 行,并一并返回其关联的 {@code map_session_id}。
+     *
+     * <p>复用 {@link #createValidMapPackageRow()} 建出完整 FK 链路,再沿
+     * map_package → validation_run → map_revision → map_session 反查取得 session_id。
+     * 避免在 deployment_job 测试里重新维护一套建链代码(DRY)。
+     */
+    private DeploymentFixture createValidDeploymentFixture() {
+        UUID packageId = createValidMapPackageRow();
+        UUID sessionId = jdbcTemplate.queryForObject(
+                """
+                SELECT ms.id
+                FROM map_package mp
+                JOIN validation_run vr ON vr.id = mp.validation_run_id
+                JOIN map_revision mr ON mr.id = vr.revision_id
+                JOIN map_session ms ON ms.id = mr.session_id
+                WHERE mp.id = ?
+                """,
+                (rs, n) -> rs.getObject("id", UUID.class),
+                packageId);
+        return new DeploymentFixture(packageId, sessionId);
+    }
+
+    /** 查询迁移完成后 public schema 下全部表名,供表存在性断言复用。 */
+    private Set<String> tablesAfterMigration() {
+        return new java.util.HashSet<>(jdbcTemplate.queryForList(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
+                String.class));
     }
 }
