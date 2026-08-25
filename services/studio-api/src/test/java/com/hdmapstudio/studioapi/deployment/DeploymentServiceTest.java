@@ -150,6 +150,14 @@ class DeploymentServiceTest {
         // save 默认返回传入实体(可追踪状态)
         lenient().when(deploymentJobRepository.save(any()))
                 .thenAnswer(i -> i.getArgument(0));
+        // createJob trigger 成功分支用 findById 重新加载实体(isNew=false→UPDATE,避免撞主键)。
+        // 返回 id=传入值的实体供 setStatus(DEPLOYING)+save(UPDATE),单测 save 桩不区分 INSERT/UPDATE。
+        lenient().when(deploymentJobRepository.findById(any(UUID.class)))
+                .thenAnswer(i -> {
+                    var reloaded = new DeploymentJobEntity();
+                    reloaded.setId(i.getArgument(0));
+                    return Optional.of(reloaded);
+                });
     }
 
     /** 四道门禁全过 + 首次发布(previous=NULL)。 */

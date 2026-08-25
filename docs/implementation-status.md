@@ -28,7 +28,7 @@
 | M2-4 | 前端 validation-panel + 问题三维定位 + 修复—复检闭环 | ✅ 完成(7 任务 SDD,studio-web 276/276 + e2e 真实后端闭环 PASS;全分支广审 APPROVE_WITH_MINOR,1 MEDIUM 网络错误反馈已修,已合并至 master) |
 | M2-5 | Lanelet2 拓扑缝合 + .osm 生成 + 回读验证 + MinIO 上传 + /internal/build 端点 | ✅ 完成(7 任务 SDD,map-worker 18/18 单元测试 + 真实 compose e2e 连通夹具产出 .osm 且上传 MinIO;缝合算法含 ADR-0001 反证 T5、regulatory_element 最小合规条目经 lanelet2 API 逆向验证) |
 | M2 | 质量与 Lanelet2 闭环 | ✅ 完成(M2-1~M2-6 全部完成,退出条件详见下方各节) |
-| M3 | APP 审批与机器人交付 | 🔄 进行中(M3-A 完成,M3-B 待开始) |
+| M3 | APP 审批与机器人交付 | ✅ 完成(M3-A + M3-B) |
 
 ## M0-1:Workspace / Contracts / Compose 骨架
 
@@ -997,6 +997,55 @@ M3-A 仅交付 studio-api 内的审批闭环,**不包含**以下 M3-B 范围(spe
 - 会话状态 `APPROVED` 是 `DEPLOYING` 迁移的前置状态(Task 5 已落地转移)。
 - manifest 的 `robotModel`/`coordinateReference` 字段是安装目标与坐标基准校验的输入(M3-B release-agent 用)。
 - 签名密钥配置见 [README.md "审批签名密钥(M3-A)"](../README.md)与 [docs/runbooks/signing-key-generation.md](runbooks/signing-key-generation.md)。
+
+## M3-B:发布与机器人交付(deployment_job 工单 + release-agent + 回执回传)
+
+**范围**:M3 的后半段——发布闭环落地。双服务设计:`studio-api` 的 `GatewayModule`(deployment_job 工单状态机 + 回执幂等 + 超时兜底)与独立 `release-agent` 服务(验签 + 哈希校验 + 原子安装 + 调网关 + 失败回滚 + 回传回执)。真实 ROS 1 / Autoware 加载协议未定义,用 `FakeGatewayAdapter` 占位(成功/加载失败/超时三种回执)。
+
+### 产出物
+
+- **契约扩展**(`832d6b6`):OpenAPI 新增 `DeploymentJob`/`DeploymentJobStatus`/`DeploymentResult`/`CreateDeploymentJobRequest`/`DeploymentReceiptRequest`/`DeploymentTriggerRequest` 六 schema + 三端点路径(`/deployment-jobs` POST/GET、`/gateway/deployment-receipts` POST)+ 三个 ErrorCode(`DEPLOYMENT_NOT_ALLOWED`/`DEPLOYMENT_JOB_NOT_FOUND`/`DEPLOYMENT_ALREADY_FINALIZED`)。`MapPackageManifest` 新增 `autowareCompatibility` 字段(schemaVersion 升 1.1,纳入签名范围)。
+- **V7 迁移**(`832d6b6`):`deployment_job` 表,CHECK 约束用 `IS NOT DISTINCT FROM`(修 PG 三值逻辑 NULL 漏过),`uk_deployment_job_map_package` 唯一索引(一包一工单),部分索引 `idx_deployment_job_status_triggered`(仅 DEPLOYING 行,超时扫描高效)。
+- **会话状态机**(`f6d226d`):`SessionService` 补 `markDeploying`(APPROVED→DEPLOYING,D-FSM-5)/`markDelivered`(DEPLOYING→DELIVERED)/`markFailed`(DEPLOYING→FAILED);`markReadyForApproval` 放宽接受 `FAILED`(D-FSM-7:FAILED 后走重编辑→重校验→重构建→重审批→新工单新流程)。
+- **autowareCompatibility 写入**(`cd04785`):`ApprovalService.buildManifest` 填固定占位值 `"autoware.universe 1.0-mvp"`,manifest schemaVersion 升 1.1。
+- **DeploymentJobEntity + Repository**(`5ee56fa`):`Persistable<UUID>` + `@PersistenceCreator` 模式(对齐 ApprovalEntity,isNew final 字段构造器不含 isNew 参数防误映射)。Repository 五方法:`findByMapPackageId`(幂等建单)/`findByIdForUpdate`(FOR UPDATE 行锁防回执并发)/`findDeployingJobsOlderThan`(超时扫描)/`findTopDeliveredByMapSessionIdOrderByCompletedAtDesc`(回滚源固化)。
+- **ReleaseAgentClient**(`7178602`):注入式 RestClient(Spring Boot 3.3.3.4 API),`triggerDeploy` 返回 boolean(fire-and-forget:失败返回 false 不抛异常,工单留 DEPLOYING 走超时兜底),traceId 透传(X-Trace-Id 头)。
+- **DeploymentService 状态机主服务**(`ad27358`+fix `e4ba11a`+fix `29f4b33`):四道门禁(包 READY + APPROVED 决议 + 会话 APPROVED + 唯一索引)→ 建单 + trigger。`processReceipt` 用 FOR UPDATE 锁行 + 幂等(已终结静默返回)。`scanTimeouts`(DEPLOYING 超 60s 判 FAILED/TIMEOUT,不反查 release-agent 倾向安全回滚)。三项预置裁决:R1 trigger 失败工单保持 CREATED 可幂等重试;R2 processReceipt 幂等静默不抛 `DEPLOYMENT_ALREADY_FINALIZED`;R3 工单 status 直接 DEPLOYING→FAILED 跳过 ROLLBACK_REQUESTED 瞬时中间态。Persistable 二次 save bug 修复:trigger 成功分支 `findById` 重载实体(isNew=false→UPDATE,避免撞主键)。
+- **DeploymentController + Scheduler**(`c24bd55`):三端点角色门禁(DEPLOYMENT_MANAGER 建单/DEPLOYMENT_MANAGER+SYSTEM_WORKER 查单/ROBOT_GATEWAY 回执);`DeploymentScheduler` `@Scheduled` 周期扫描(默认 30s,异常不传播防调度器禁用);`@EnableScheduling`。
+- **studio-api 端到端集成测试**(`29f4b33`):8 测试覆盖成功/回滚/超时/权限/幂等/门禁全路径,测试驱动发现并修复 Task 6 Persistable bug。
+- **release-agent 独立服务**(M3-B Task 9):Spring Boot 服务(端口 8081),与 studio-api 分进程/分容器运行。编排链:Ed25519 验签(`ManifestVerifier`,搬 `ManifestSigner.verify`,对 manifestJson UTF-8 字节)→ MinIO 拉取 osm 哈希校验(SHA256==manifest.lanelet2Sha256,`JsonNode` 读字段规避 POJO 反序列化漂移)→ 原子安装(`PackageInstaller`,版本化文件 + `current.osm` 原子替换,各版本常驻供回滚)→ 调网关(`FakeGatewayAdapter`,真实协议 TODO)→ 失败回滚 → 回传回执(`ReceiptReporter`,静态 ROBOT_GATEWAY token,fire-and-forget)。`DeploymentTriggerRequest` 回填 `osmObjectKey` 字段(哈希校验+安装需 osm 文件本体)。
+- **Compose 集成**:release-agent service(独立容器,引用 `HDMAP_SIGNING_PUBLIC_KEY` 与 studio-api 配对验签,挂载 `release-agent-maps` 卷持久化已安装地图);studio-api 补 `HDMAP_SIGNING_PRIVATE_KEY`/`HDMAP_SIGNING_PUBLIC_KEY` env 让端到端签名链贯通。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → studio-api 全量绿(M3-B 新增 DeploymentApiIntegrationTest 8 + DeploymentServiceTest 17 + DeploymentJobRepositoryTest 等单元测试,既有无回归)。
+- `mvn -f services/release-agent/pom.xml test` → **13 tests,0 failures,0 errors**(DeployService 编排 5 + PackageInstaller 4 + ManifestVerifier 4)。
+
+### M3-B 退出条件核对(spec 第 10 节)
+
+1. **成功加载可交付**:候选包经审批签名 → release-agent 验签 + 哈希校验通过 → 原子安装 → FakeGateway OK → 回传 SUCCESS → 工单 DELIVERED + 会话 DELIVERED + `current_stable_package_id` 指向候选包。✅(集成测试 `deploymentManagerDeploysAndGetsDelivered`)
+2. **失败自动回滚**:网关 LOAD_FAILED/TIMEOUT → release-agent 回滚安装 + 回传失败 → 工单 FAILED + `current_stable_package_id` 回滚到 previous(首次 NULL)→ 会话 FAILED。✅(集成测试 `loadFailureTriggersAutomaticRollback` + `timeoutJobIsMarkedFailed`)
+3. **可读回执**:回执 `result`(SUCCESS/LOAD_FAILED/TIMEOUT)+ `payload`(审计原文 reason)落 `receipt_payload`。✅
+4. **幂等**:重复回执静默返回(不抛 `DEPLOYMENT_ALREADY_FINALIZED`),矛盾回执不覆盖终态。✅(集成测试 `duplicateReceiptIsIdempotent`)
+5. **哈希链贯通到交付端**:release-agent 校验**实际 osm 文件**的 SHA256 == manifest.lanelet2Sha256(签名覆盖的哈希值),篡改文件或哈希不匹配 → LOAD_FAILED 不安装。✅(DeployServiceTest `deploy_rejectsWhenShaMismatch`)
+
+### 哈希链贯通(M3-B 关键正确性)
+
+蓝图不变量 1 的哈希链在 M3-B 延伸到交付端:`pointCloudSha256` → 草稿绑定资产 → `manifest.lanelet2Sha256`(被 Ed25519 签名覆盖)→ release-agent 拉取实际 osm 文件校验 SHA256 一致。任一环篡改:签名失败(验签拒绝)或文件掉包(哈希不匹配)均阻断发布并回滚。`DeploymentTriggerRequest` 回填 `osmObjectKey` 让 release-agent 能定位文件本体。
+
+### Deferred 项 / M3-B 之后待做
+
+1. **真实 ROS 1 / Autoware 加载协议**:`RobotGatewayAdapter` 当前用 `FakeGatewayAdapter` 占位。真实协议(mTLS 或签名校验、加载状态轮询/回执格式)未定义,需建适配器实现(蓝图:未定义协议建适配器 + TODO,不猜测协议)。
+2. **`STUDIO_API_RECEIPT_TOKEN` 签发**:release-agent 回传回执需 ROBOT_GATEWAY 角色 JWT,当前由运维外部签发注入。可提供 dev 脚本自动签发。
+3. **软链优化**:`PackageInstaller` 采用原子文件替换(非软链,Windows 可测);生产 Linux 可优化为软链(`current.osm` → 版本文件),减少拷贝。
+4. **签名密钥部署**:Compose 引用 `HDMAP_SIGNING_PRIVATE_KEY`/`HDMAP_SIGNING_PUBLIC_KEY` env,端到端演示需在 `.env` 提供配对密钥对(见 [docs/runbooks/signing-key-generation.md](runbooks/signing-key-generation.md))。
+5. **`autowareCompatibility` 真实值**:当前填固定占位 `"autoware.universe 1.0-mvp"`,真实目标版本需随 Autoware 版本管理。
+
+### 交接契约(M3 之后)
+
+- `deployment_job` 工单 + `map_session.status` 发布双线状态机是后续真实 ROS/Autoware 集成的固定入口。
+- `RobotGatewayAdapter` 接口是真实网关适配器的替换点(只需实现 `load(UUID deploymentJobId)` 返回 `LoadResult`)。
+- `DeploymentReceiptRequest`(deploymentJobId + result + payload)是机器人端回执回传的固定契约。
 
 ## 启动方式
 

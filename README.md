@@ -240,4 +240,32 @@ export HDMAP_SIGNING_KEY_ID=<密钥标识,如 park-a-2026>
 
 私钥只在 `studio-api` 持有;公钥分发给 M3-B 的 `release-agent` 用于验签。审批闭环数据流:`POST /api/v1/map-packages/{mapPackageId}/approval`(仅 `DEPLOYMENT_MANAGER`;批准与拒绝走同一端点,拒绝用请求体 `{"decision":"REJECTED","reason":"..."}`)→ `ApprovalService` 从 `map_package` 行读取哈希链构建 manifest → `ManifestSigner` Ed25519 签名 → `map_approval` 追加式落库(改判不删除旧行,置 `superseded=true` + 插新行)→ 会话状态推进 `APPROVED`。审批决策面板摘要:`GET /api/v1/map-packages/{mapPackageId}/approval-summary`(`DEPLOYMENT_MANAGER` 与 `SYSTEM_WORKER`)。详见 `docs/implementation-status.md` 的 M3-A 章节。
 
+### M3-B:release-agent(发布与机器人交付)
+
+M3-B 发布闭环采用双服务设计:`studio-api` 的 `GatewayModule`(deployment_job 工单状态机 + 回执幂等 + 超时兜底)与独立的 `release-agent` 服务(验签 + 哈希校验 + 原子安装 + 调网关 + 失败回滚 + 回传回执)。`release-agent` 与 `studio-api` 分进程/分容器运行(蓝图约束),已接入 Docker Compose。
+
+**发布数据流**:`POST /api/v1/deployment-jobs`(`DEPLOYMENT_MANAGER`,四道门禁:包 READY + APPROVED 决议 + 会话 APPROVED + 唯一索引)→ `DeploymentService.createJob` 建单 + `ReleaseAgentClient.triggerDeploy` fire-and-forget 调 release-agent `POST /deploy` → release-agent 编排(Ed25519 验签 → MinIO 拉取 osm SHA256 校验 == manifest.lanelet2Sha256 → 原子安装 → 调网关 → 失败回滚)→ `ReceiptReporter` 回传 `POST /api/v1/gateway/deployment-receipts`(`ROBOT_GATEWAY`,幂等)→ 工单 DELIVERED/FAILED + 会话推进。超时兜底:`DeploymentScheduler` 周期扫描 DEPLOYING 超 60s 未回执的工单判 FAILED。
+
+**端到端演示需配置配对的 Ed25519 密钥对**(studio-api 私钥签名、release-agent 公钥验签),否则审批签名不可用(返回 `SIGNING_KEY_UNAVAILABLE`)、release-agent 验签总失败。在 `infra/compose/.env` 设置(参考 `.env.example` 与 `docs/runbooks/signing-key-generation.md`):
+
+```bash
+HDMAP_SIGNING_PRIVATE_KEY=<base64 X.509 私钥>   # studio-api 签名
+HDMAP_SIGNING_PUBLIC_KEY=<base64 X.509 公钥>     # studio-api + release-agent 验签
+STUDIO_API_RECEIPT_TOKEN=<ROBOT_GATEWAY 角色 JWT> # release-agent 回传回执用,运维签发
+HDMAP_GATEWAY_FAKE_RESULT=OK                      # FakeGateway 演示结果:OK/LOAD_FAILED/TIMEOUT
+```
+
+真实 ROS 1 / Autoware 加载协议未定义,当前用 `FakeGatewayAdapter` 占位(蓝图:未定义协议建适配器 + TODO,不猜测协议)。详见 `docs/implementation-status.md` 的 M3-B 章节。
+
+```bash
+# 整栈启动(含 release-agent,端口 8081)
+docker compose -f infra/compose/docker-compose.yml --env-file infra/compose/.env up -d --build
+
+# 验证 release-agent 健康
+curl -sf http://localhost:8081/actuator/health   # {"status":"UP"}
+
+# release-agent 单独测试(13 测试)
+mvn -f services/release-agent/pom.xml test
+```
+
 **排障:如果浏览器打开 `VIEWER_URL` 后一直显示"点云:加载中或尚未绑定"或网络错误**,常见原因是本机 `localhost` 的 IPv6(`::1`)解析路径被 VPN/安全客户端等软件影响,导致 Docker 转发的容器端口经 `localhost` 连不通(原生进程如 Vite dev server 不受影响,`127.0.0.1` 直连通常也不受影响)。排查方法:`curl http://127.0.0.1:8080/actuator/health` 能通但 `curl http://localhost:8080/actuator/health` 不通,即可确认是这个问题。规避方式:在 `infra/compose/.env` 中设置 `MINIO_PUBLIC_ENDPOINT=http://127.0.0.1:9000`(浏览器直连 MinIO 用),并在运行 `seed-demo-fixture`/`register-fixture`/`pnpm --filter studio-web run e2e` 时通过 `STUDIO_API_URL`/`ASSET_WORKER_URL`/`MINIO_ENDPOINT`/`VITE_STUDIO_API_URL` 环境变量临时覆盖为 `127.0.0.1`。**注意不要把 `MINIO_ENDPOINT` 当作 `demo:m0` 整条命令链的前缀覆盖**——它同时是 `docker-compose.yml` 里 studio-api 容器内部连接 MinIO 用的变量名(容器内必须是 `http://minio:9000`),整链路统一覆盖会连带污染容器内部配置;只在单独调用 `seed-demo-fixture`/e2e 时覆盖即可。
