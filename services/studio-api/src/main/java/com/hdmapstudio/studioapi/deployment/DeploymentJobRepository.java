@@ -24,6 +24,17 @@ public interface DeploymentJobRepository extends CrudRepository<DeploymentJobEnt
     /** 按候选包查工单(幂等建单用)。 */
     Optional<DeploymentJobEntity> findByMapPackageId(UUID mapPackageId);
 
+    /**
+     * 带行锁查工单(FOR UPDATE,回执处理用)。
+     *
+     * <p>回执可能并发到达(release-agent 重传 + 超时扫描同时跑),用 FOR UPDATE 锁行
+     * 串行化处理,避免成功/失败回执竞态导致终态不一致。对齐
+     * {@link com.hdmapstudio.studioapi.session.MapSessionRepository#findByIdForUpdate} 模式。
+     * 必须在 {@code @Transactional} 内调用。
+     */
+    @Query("SELECT * FROM deployment_job WHERE id = :id FOR UPDATE")
+    Optional<DeploymentJobEntity> findByIdForUpdate(@Param("id") UUID id);
+
     /** 超时扫描:DEPLOYING 且 triggered_at 早于阈值的工单。 */
     @Query("""
             SELECT * FROM deployment_job

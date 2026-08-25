@@ -261,7 +261,7 @@ class DeploymentServiceTest {
     void processReceipt_successAdvancesToDelivered() {
         UUID prevPkg = UUID.randomUUID();
         var j = job("DEPLOYING", prevPkg, null, Instant.now().minusSeconds(30), null, null);
-        when(deploymentJobRepository.findById(jobId)).thenReturn(Optional.of(j));
+        when(deploymentJobRepository.findByIdForUpdate(jobId)).thenReturn(Optional.of(j));
 
         newService().processReceipt(jobId, DeploymentResult.SUCCESS, "{\"ok\":true}");
 
@@ -279,7 +279,7 @@ class DeploymentServiceTest {
         // previous 非 NULL → current 回滚到 previous
         UUID prevPkg = UUID.randomUUID();
         var j = job("DEPLOYING", prevPkg, null, Instant.now().minusSeconds(30), null, null);
-        when(deploymentJobRepository.findById(jobId)).thenReturn(Optional.of(j));
+        when(deploymentJobRepository.findByIdForUpdate(jobId)).thenReturn(Optional.of(j));
 
         newService().processReceipt(jobId, DeploymentResult.LOAD_FAILED, "{\"err\":\"load\"}");
 
@@ -295,7 +295,7 @@ class DeploymentServiceTest {
     @Test
     void processReceipt_failureWithNullPreviousLeavesCurrentNull() {
         var j = job("DEPLOYING", null, null, Instant.now().minusSeconds(30), null, null);
-        when(deploymentJobRepository.findById(jobId)).thenReturn(Optional.of(j));
+        when(deploymentJobRepository.findByIdForUpdate(jobId)).thenReturn(Optional.of(j));
 
         newService().processReceipt(jobId, DeploymentResult.TIMEOUT, "{\"timeout\":true}");
 
@@ -310,7 +310,7 @@ class DeploymentServiceTest {
     void processReceipt_idempotentWhenAlreadyFinalized() {
         var j = job("DELIVERED", null, packageId,
                 Instant.now().minusSeconds(60), Instant.now(), "SUCCESS");
-        when(deploymentJobRepository.findById(jobId)).thenReturn(Optional.of(j));
+        when(deploymentJobRepository.findByIdForUpdate(jobId)).thenReturn(Optional.of(j));
 
         newService().processReceipt(jobId, DeploymentResult.SUCCESS, "{\"dup\":true}");
 
@@ -320,7 +320,7 @@ class DeploymentServiceTest {
 
     @Test
     void processReceipt_throwsWhenJobNotFound() {
-        when(deploymentJobRepository.findById(jobId)).thenReturn(Optional.empty());
+        when(deploymentJobRepository.findByIdForUpdate(jobId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> newService()
                 .processReceipt(jobId, DeploymentResult.SUCCESS, "{}"))

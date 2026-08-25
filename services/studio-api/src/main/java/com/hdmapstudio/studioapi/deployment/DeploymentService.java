@@ -197,7 +197,12 @@ public class DeploymentService {
      */
     @Transactional
     public void processReceipt(UUID jobId, DeploymentResult result, String payloadJson) {
-        DeploymentJobEntity job = findJobOrThrow(jobId);
+        // FOR UPDATE 锁行:回执可能并发到达(release-agent 重传 + 超时扫描),
+        // 串行化处理避免成功/失败回执竞态导致终态不一致(对齐 MapSessionRepository.findByIdForUpdate)。
+        DeploymentJobEntity job = deploymentJobRepository.findByIdForUpdate(jobId)
+                .orElseThrow(() -> new ApiException(
+                        ErrorCode.DEPLOYMENT_JOB_NOT_FOUND, HttpStatus.NOT_FOUND,
+                        "发布工单不存在: " + jobId));
 
         // 幂等:已终结 → 静默返回
         String status = job.getStatus();
