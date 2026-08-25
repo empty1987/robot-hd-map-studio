@@ -162,9 +162,16 @@ public class DeploymentService {
 
             if (releaseAgentClient.triggerDeploy(req)) {
                 // DEPLOY-2:工单 CREATED→DEPLOYING + 会话 APPROVED→DEPLOYING(D-FSM-5,同事务)
-                job.setStatus("DEPLOYING");
-                job.setTriggeredAt(Instant.now());
-                deploymentJobRepository.save(job);
+                // 重新从库加载实体再更新:job 若是新建的(no-arg 构造器,isNew=true),
+                // 直接 save 会再走 INSERT 撞主键(DeploymentJobEntity.isNew 是 final 不可变)。
+                // findById 返回的实体经 @PersistenceCreator 构造,isNew=false → save 走 UPDATE。
+                // 对齐 ApprovalEntity 的"查改存"模式(ApprovalService 改判时也先查再改)。
+                DeploymentJobEntity persisted = deploymentJobRepository.findById(job.getId())
+                        .orElseThrow();
+                persisted.setStatus("DEPLOYING");
+                persisted.setTriggeredAt(Instant.now());
+                deploymentJobRepository.save(persisted);
+                job = persisted;
                 sessionService.markDeploying(sessionId);
                 log.info("触发发布成功,工单进入 DEPLOYING jobId={}", job.getId());
             }
