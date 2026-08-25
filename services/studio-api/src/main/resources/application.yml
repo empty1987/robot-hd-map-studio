@@ -49,6 +49,11 @@ map-worker:
   base-url: ${MAP_WORKER_URL:http://localhost:4001}
   timeout-ms: ${MAP_WORKER_TIMEOUT_MS:30000}
 
+release-agent:
+  # 发布执行器(M3-B):studio-api 通知 release-agent 验签安装并调机器人网关
+  base-url: ${RELEASE_AGENT_URL:http://release-agent:8081}
+  timeout-ms: ${RELEASE_AGENT_TIMEOUT_MS:30000}
+
 hdmap:
   signing:
     # Ed25519 签名密钥(M3-A 审批闭环)。私钥只从环境变量注入,绝不进代码库/日志/API 响应。
