@@ -9,6 +9,8 @@ import com.hdmapstudio.studioapi.contracts.ErrorCode;
 import com.hdmapstudio.studioapi.contracts.MapPackage;
 import com.hdmapstudio.studioapi.contracts.MapPackageIssue;
 import com.hdmapstudio.studioapi.contracts.PointCloudAsset;
+import com.hdmapstudio.studioapi.revision.RevisionService;
+import com.hdmapstudio.studioapi.session.SessionService;
 import com.hdmapstudio.studioapi.validation.BuildRequest;
 import com.hdmapstudio.studioapi.validation.BuildResponse;
 import com.hdmapstudio.studioapi.validation.MapWorkerClient;
@@ -54,6 +56,9 @@ public class PackageService {
     private final ManifestService manifestService;
     private final MapWorkerClient mapWorkerClient;
     private final ObjectMapper objectMapper;
+    // M3-A Task 5:包构建成功后推进会话状态 VALIDATING → READY_FOR_APPROVAL
+    private final SessionService sessionService;
+    private final RevisionService revisionService;
 
     public PackageService(
             MapPackageRepository packageRepository,
@@ -62,7 +67,9 @@ public class PackageService {
             AssetService assetService,
             ManifestService manifestService,
             MapWorkerClient mapWorkerClient,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            SessionService sessionService,
+            RevisionService revisionService) {
         this.packageRepository = packageRepository;
         this.validationRunRepository = validationRunRepository;
         this.snapshotRepository = snapshotRepository;
@@ -70,6 +77,8 @@ public class PackageService {
         this.manifestService = manifestService;
         this.mapWorkerClient = mapWorkerClient;
         this.objectMapper = objectMapper;
+        this.sessionService = sessionService;
+        this.revisionService = revisionService;
     }
 
     /**
@@ -175,6 +184,17 @@ public class PackageService {
         }
 
         packageRepository.save(entity);
+
+        // 会话状态推进:VALIDATING → READY_FOR_APPROVAL,仅当包 READY。
+        // 包 FAILED(LL2-4xx)不推进——无可交付的包,自然不可审批。
+        // 与包写入同一事务(本方法已 @Transactional),不出现"包 READY 但会话仍 VALIDATING"。
+        if (STATUS_READY.equals(entity.getStatus())) {
+            UUID sessionId = revisionService
+                    .getRevisionOrThrow(run.getRevisionId())
+                    .getSessionId();
+            sessionService.markReadyForApproval(sessionId);
+        }
+
         return toApiModel(entity);
     }
 
@@ -184,6 +204,15 @@ public class PackageService {
                 .orElseThrow(() -> new ApiException(
                         ErrorCode.MAP_PACKAGE_NOT_FOUND, HttpStatus.NOT_FOUND,
                         "该校验运行尚未构建候选包"));
+        return toApiModel(entity);
+    }
+
+    /** 按包 ID 查询候选包(APP 用寻址方式),不存在抛 MAP_PACKAGE_NOT_FOUND。 */
+    public MapPackage getById(UUID mapPackageId) {
+        MapPackageEntity entity = packageRepository.findById(mapPackageId)
+                .orElseThrow(() -> new ApiException(
+                        ErrorCode.MAP_PACKAGE_NOT_FOUND, HttpStatus.NOT_FOUND,
+                        "候选包不存在"));
         return toApiModel(entity);
     }
 

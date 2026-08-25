@@ -38,4 +38,11 @@ public class PackageController {
     public MapPackage getPackage(@PathVariable UUID validationRunId) {
         return packageService.getByValidationRunId(validationRunId);
     }
+
+    /** 按包 ID 查询候选包(APP 寻址方式;M2-6 的 validationRunId 寻址保留给 Web)。 */
+    @GetMapping("/map-packages/{mapPackageId}")
+    @PreAuthorize("hasAnyRole('MAP_EDITOR','MAP_REVIEWER','DEPLOYMENT_MANAGER','SYSTEM_WORKER')")
+    public MapPackage getPackageById(@PathVariable UUID mapPackageId) {
+        return packageService.getById(mapPackageId);
+    }
 }

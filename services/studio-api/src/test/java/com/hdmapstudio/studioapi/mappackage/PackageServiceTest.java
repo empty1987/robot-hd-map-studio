@@ -13,8 +13,11 @@ import com.hdmapstudio.studioapi.asset.ManifestService;
 import com.hdmapstudio.studioapi.common.ApiException;
 import com.hdmapstudio.studioapi.contracts.ErrorCode;
 import com.hdmapstudio.studioapi.contracts.MapPackage;
+import com.hdmapstudio.studioapi.contracts.MapRevision;
 import com.hdmapstudio.studioapi.contracts.PointCloudAsset;
 import com.hdmapstudio.studioapi.contracts.PointCloudManifest;
+import com.hdmapstudio.studioapi.revision.RevisionService;
+import com.hdmapstudio.studioapi.session.SessionService;
 import com.hdmapstudio.studioapi.validation.BuildResponse;
 import com.hdmapstudio.studioapi.validation.MapWorkerCallException;
 import com.hdmapstudio.studioapi.validation.MapWorkerClient;
@@ -49,6 +52,8 @@ class PackageServiceTest {
     @Mock private AssetService assetService;
     @Mock private ManifestService manifestService;
     @Mock private MapWorkerClient mapWorkerClient;
+    @Mock private SessionService sessionService;
+    @Mock private RevisionService revisionService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -56,6 +61,7 @@ class PackageServiceTest {
     private UUID snapshotId;
     private UUID revisionId;
     private UUID assetId;
+    private UUID sessionId;
 
     @BeforeEach
     void setUp() {
@@ -63,6 +69,7 @@ class PackageServiceTest {
         snapshotId = UUID.randomUUID();
         revisionId = UUID.randomUUID();
         assetId = UUID.randomUUID();
+        sessionId = UUID.randomUUID();
     }
 
     /** 幂等:已有记录(无论 READY 还是 FAILED)直接返回,不重调 worker。 */
@@ -126,6 +133,10 @@ class PackageServiceTest {
     @Test
     void build_returnsReadyPackageWithHashChainFromAsset() {
         stubBuildContext();
+        // M3-A Task 5:包 READY 后会通过 revisionService 取 sessionId 推进会话状态
+        var revision = new MapRevision();
+        revision.setSessionId(sessionId);
+        when(revisionService.getRevisionOrThrow(revisionId)).thenReturn(revision);
         when(mapWorkerClient.build(any())).thenReturn(new BuildResponse(
                 "s3://lanelet2/run/snap.osm", "a".repeat(64), List.of()));
 
@@ -192,6 +203,8 @@ class PackageServiceTest {
                 assetService,
                 manifestService,
                 mapWorkerClient,
-                objectMapper);
+                objectMapper,
+                sessionService,
+                revisionService);
     }
 }

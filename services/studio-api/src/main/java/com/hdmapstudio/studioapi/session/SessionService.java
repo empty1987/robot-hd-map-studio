@@ -139,17 +139,90 @@ public class SessionService {
     }
 
     /**
-     * 将会话状态从 ASSET_INGESTED 推进到 EDITING(RevisionModule 首次为该会话
-     * 创建草稿、成功获取编辑锁时调用)。已经是 EDITING 或更晚状态时不做任何
-     * 改动,保证重复调用幂等——RevisionModule 只在"发现草稿不存在、新建"这
-     * 一条路径调用它,但幂等性让这个方法本身不必依赖调用方保证只调一次。
+     * 将会话状态推进到 EDITING。
+     *
+     * <p>两个合法入口:(1) ASSET_INGESTED —— RevisionModule 首次创建草稿并取得
+     * 编辑锁;(2) READY_FOR_APPROVAL —— 审批被拒后工程师重新取锁继续修改。
+     *
+     * <p>为什么拒绝审批时不由 ApprovalService 直接回退会话:那会让"拒绝后直接
+     * 改判批准"失效(改判要求会话仍在 READY_FOR_APPROVAL)。会话回到 EDITING
+     * 应由"人真的开始改了"驱动,而非由"被拒了"驱动。
      */
     public void markEditingStarted(UUID sessionId) {
         MapSessionEntity entity = getSessionEntityOrThrow(sessionId);
-        if (SessionStatus.ASSET_INGESTED.getValue().equals(entity.getStatus())) {
+        String current = entity.getStatus();
+        if (SessionStatus.ASSET_INGESTED.getValue().equals(current)
+                || SessionStatus.READY_FOR_APPROVAL.getValue().equals(current)) {
             entity.setStatus(SessionStatus.EDITING.getValue());
             sessionRepository.save(entity);
         }
+    }
+
+    /**
+     * EDITING → VALIDATING(提交校验时由 ValidationService 调用)。
+     *
+     * <p>与 {@link #markEditingStarted} 同一形状:只在处于期望前置状态时才写,
+     * 否则静默跳过,让重复调用与乱序调用都安全。
+     */
+    public void markValidating(UUID sessionId) {
+        advanceIfCurrentStatusIs(sessionId, SessionStatus.EDITING, SessionStatus.VALIDATING);
+    }
+
+    /**
+     * VALIDATING → EDITING(校验有阻塞项,退回修复)。
+     *
+     * <p>这条回退是必需项:不实现则会话永久停留 VALIDATING,而 markValidating
+     * 的前置守卫是 EDITING,下次提交校验将推不动,状态机自锁。
+     */
+    public void markValidationBlocked(UUID sessionId) {
+        advanceIfCurrentStatusIs(sessionId, SessionStatus.VALIDATING, SessionStatus.EDITING);
+    }
+
+    /**
+     * VALIDATING → READY_FOR_APPROVAL(候选包构建成功后由 PackageService 调用)。
+     *
+     * <p>由 PackageService 而非 ValidationService 触发:蓝图 8.1 要求校验无阻塞项
+     * **且** Builder 成功才算可审批,校验 PASSED 只是必要条件。
+     */
+    public void markReadyForApproval(UUID sessionId) {
+        advanceIfCurrentStatusIs(sessionId, SessionStatus.VALIDATING, SessionStatus.READY_FOR_APPROVAL);
+    }
+
+    /** READY_FOR_APPROVAL → APPROVED(审批通过时由 ApprovalService 调用)。 */
+    public void markApproved(UUID sessionId) {
+        advanceIfCurrentStatusIs(sessionId, SessionStatus.READY_FOR_APPROVAL, SessionStatus.APPROVED);
+    }
+
+    /** 幂等 + 前置守卫的公共实现。 */
+    private void advanceIfCurrentStatusIs(UUID sessionId, SessionStatus from, SessionStatus to) {
+        MapSessionEntity entity = getSessionEntityOrThrow(sessionId);
+        if (from.getValue().equals(entity.getStatus())) {
+            entity.setStatus(to.getValue());
+            sessionRepository.save(entity);
+        }
+    }
+
+    /** 会话所属项目的机器人型号与坐标基准(签名清单需要,见 ManifestSigner)。 */
+    public record SessionProjectContext(
+            UUID projectId, String robotModel,
+            int srid, double originX, double originY, double originZ) {}
+
+    /**
+     * 取会话所属项目的上下文。
+     *
+     * <p>契约模型 MapSession 不含 robotModel 与项目坐标基准(二者在 map_project 表),
+     * 故 ApprovalService 不能用 getSessionOrThrow 代替本方法;它也不应直接访问
+     * MapProjectRepository(跨模块边界)。
+     */
+    public SessionProjectContext getProjectContext(UUID sessionId) {
+        MapSessionEntity session = getSessionEntityOrThrow(sessionId);
+        MapProjectEntity project = projectRepository.findById(session.getProjectId())
+                .orElseThrow(() -> new ApiException(
+                        ErrorCode.PROJECT_NOT_FOUND, HttpStatus.INTERNAL_SERVER_ERROR,
+                        "会话指向的项目不存在"));
+        return new SessionProjectContext(
+                project.getId(), project.getRobotModel(),
+                project.getSrid(), project.getOriginX(), project.getOriginY(), project.getOriginZ());
     }
 
     /**

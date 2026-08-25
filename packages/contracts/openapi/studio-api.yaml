@@ -512,6 +512,97 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /map-packages/{mapPackageId}:
+    get:
+      operationId: getMapPackageById
+      summary: 按包 ID 查询候选包
+      security:
+        - bearerAuth: [MAP_EDITOR, MAP_REVIEWER, DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - name: mapPackageId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 候选包详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapPackage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /map-packages/{mapPackageId}/approval-summary:
+    get:
+      operationId: getApprovalSummary
+      summary: 读取审批决策所需的质量摘要(APP 用)
+      security:
+        - bearerAuth: [DEPLOYMENT_MANAGER, SYSTEM_WORKER]
+      parameters:
+        - name: mapPackageId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 质量摘要
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /map-packages/{mapPackageId}/approval:
+    post:
+      operationId: decideApproval
+      summary: 批准或拒绝候选包(APP 用)
+      security:
+        - bearerAuth: [DEPLOYMENT_MANAGER]
+      parameters:
+        - name: mapPackageId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalRequest"
+      responses:
+        "200":
+          description: 当前生效决议(新建、幂等命中或改判成功)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalDecision"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -622,6 +713,9 @@ components:
         - BUILD_FAILED
         - SNAPSHOT_NOT_FOUND
         - MAP_PACKAGE_NOT_FOUND
+        - APPROVAL_NOT_ALLOWED
+        - APPROVAL_REASON_REQUIRED
+        - SIGNING_KEY_UNAVAILABLE
         - INTERNAL_ERROR
 
     ApiError:
@@ -1122,3 +1216,156 @@ components:
           type: string
           format: date-time
           readOnly: true
+
+    CoordinateReference:
+      type: object
+      required: [srid, origin]
+      properties:
+        srid:
+          type: integer
+          format: int32
+        origin:
+          type: array
+          description: 坐标原点 [x, y, z]
+          items:
+            type: number
+            format: double
+          minItems: 3
+          maxItems: 3
+
+    PackageHashChain:
+      type: object
+      description: 候选包的哈希链(蓝图核心不变量第 1 条)
+      required: [revisionId, validationRunId, pointCloudSha256]
+      properties:
+        revisionId:
+          type: string
+          format: uuid
+        validationRunId:
+          type: string
+          format: uuid
+        pointCloudSha256:
+          type: string
+        lanelet2Sha256:
+          type: string
+          description: 包 FAILED 时不存在
+
+    MapPackageManifest:
+      type: object
+      description: 被 Ed25519 签名的发布授权清单(蓝图 8.3 基线)
+      required: [schemaVersion, mapPackageId, projectId, revisionId,
+                 pointCloudSha256, lanelet2Sha256, coordinateReference,
+                 robotModel, validationRunId, validationRuleSetVersion,
+                 decidedBy, decidedAt]
+      properties:
+        schemaVersion:
+          type: string
+        mapPackageId:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        revisionId:
+          type: string
+          format: uuid
+        pointCloudSha256:
+          type: string
+        lanelet2Sha256:
+          type: string
+        coordinateReference:
+          $ref: "#/components/schemas/CoordinateReference"
+        robotModel:
+          type: string
+        validationRunId:
+          type: string
+          format: uuid
+        validationRuleSetVersion:
+          type: string
+        decidedBy:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+
+    ApprovalDecision:
+      type: object
+      required: [id, mapPackageId, decision, decidedBy, decidedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        mapPackageId:
+          type: string
+          format: uuid
+        decision:
+          type: string
+          enum: [APPROVED, REJECTED]
+        decidedBy:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          description: REJECTED 时存在
+        manifest:
+          $ref: "#/components/schemas/MapPackageManifest"
+        signature:
+          type: string
+          description: APPROVED 时存在,base64 编码的 Ed25519 签名
+        signingKeyId:
+          type: string
+          description: APPROVED 时存在
+
+    ApprovalRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [APPROVED, REJECTED]
+        reason:
+          type: string
+          maxLength: 1000
+          description: REJECTED 必填;APPROVED 时必须不传
+
+    ApprovalSummary:
+      type: object
+      description: APP 审批决策面板数据(聚合计数,不含逐条 issue)
+      required: [mapPackageId, packageStatus, validationStatus, ruleSetVersion,
+                 blockingCount, warningCount, byLayer, hashChain, approvable]
+      properties:
+        mapPackageId:
+          type: string
+          format: uuid
+        packageStatus:
+          type: string
+          enum: [READY, FAILED]
+        validationStatus:
+          type: string
+          enum: [RUNNING, PASSED, BLOCKED, FAILED]
+        ruleSetVersion:
+          type: string
+        blockingCount:
+          type: integer
+          format: int32
+        warningCount:
+          type: integer
+          format: int32
+        byLayer:
+          type: object
+          description: 各规则层的问题数,键为层前缀(INPUT/GEO/TOPO/BIZ/LL2)
+          additionalProperties:
+            type: integer
+            format: int32
+        hashChain:
+          $ref: "#/components/schemas/PackageHashChain"
+        approvable:
+          type: boolean
+          description: 服务端计算的门禁结论,非安全边界
+        approvalBlockedReason:
+          type: string
+          description: approvable=false 时的原因
+        currentDecision:
+          $ref: "#/components/schemas/ApprovalDecision"
