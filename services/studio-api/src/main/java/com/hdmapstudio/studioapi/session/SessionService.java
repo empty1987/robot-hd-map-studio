@@ -185,12 +185,44 @@ public class SessionService {
      * **且** Builder 成功才算可审批,校验 PASSED 只是必要条件。
      */
     public void markReadyForApproval(UUID sessionId) {
-        advanceIfCurrentStatusIs(sessionId, SessionStatus.VALIDATING, SessionStatus.READY_FOR_APPROVAL);
+        // D-FSM-7:发布 FAILED 后可重新走校验/构建/审批,故除 VALIDATING 外也接受 FAILED。
+        // advanceIfCurrentStatusIs 只接受单一 from,这里改为显式判断(与 markEditingStarted 同形)。
+        MapSessionEntity entity = getSessionEntityOrThrow(sessionId);
+        String current = entity.getStatus();
+        if (SessionStatus.VALIDATING.getValue().equals(current)
+                || SessionStatus.FAILED.getValue().equals(current)) {
+            entity.setStatus(SessionStatus.READY_FOR_APPROVAL.getValue());
+            sessionRepository.save(entity);
+        }
     }
 
     /** READY_FOR_APPROVAL → APPROVED(审批通过时由 ApprovalService 调用)。 */
     public void markApproved(UUID sessionId) {
         advanceIfCurrentStatusIs(sessionId, SessionStatus.READY_FOR_APPROVAL, SessionStatus.APPROVED);
+    }
+
+    /**
+     * APPROVED → DEPLOYING(D-FSM-5:release-agent 触发成功后由 DeploymentService 调用)。
+     *
+     * <p>与其它推进方法同形:只在处于 APPROVED 时才写,否则静默跳过,保证重复触发安全。
+     */
+    public void markDeploying(UUID sessionId) {
+        advanceIfCurrentStatusIs(sessionId, SessionStatus.APPROVED, SessionStatus.DEPLOYING);
+    }
+
+    /** DEPLOYING → DELIVERED(D-FSM-6:收到机器人加载 SUCCESS 回执)。 */
+    public void markDelivered(UUID sessionId) {
+        advanceIfCurrentStatusIs(sessionId, SessionStatus.DEPLOYING, SessionStatus.DELIVERED);
+    }
+
+    /**
+     * DEPLOYING → FAILED(D-FSM-7:收到失败回执或超时判定)。
+     *
+     * <p>ROLLBACK_REQUESTED 是瞬时中间态,在会话侧不单独持久化:回滚决策由 DeploymentService
+     * 在调用本方法前完成,会话只需落位到 FAILED 即可重新走校验/构建/审批(markReadyForApproval 接受 FAILED)。
+     */
+    public void markFailed(UUID sessionId) {
+        advanceIfCurrentStatusIs(sessionId, SessionStatus.DEPLOYING, SessionStatus.FAILED);
     }
 
     /** 幂等 + 前置守卫的公共实现。 */

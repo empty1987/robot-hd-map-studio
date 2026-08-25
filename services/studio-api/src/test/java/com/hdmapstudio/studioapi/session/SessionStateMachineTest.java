@@ -109,6 +109,16 @@ class SessionStateMachineTest {
         assertThat(statusOf(id)).isEqualTo(SessionStatus.READY_FOR_APPROVAL.getValue());
     }
 
+    /** D-FSM-7:发布失败后可重新走校验/构建/审批,markReadyForApproval 放宽接受 FAILED。 */
+    @Test
+    void markReadyForApproval_alsoAcceptsFailed() throws Exception {
+        UUID id = createSessionInStatus(SessionStatus.FAILED.getValue());
+
+        sessionService.markReadyForApproval(id);
+
+        assertThat(statusOf(id)).isEqualTo(SessionStatus.READY_FOR_APPROVAL.getValue());
+    }
+
     @Test
     void markApproved_advancesFromReadyForApproval() throws Exception {
         UUID id = createSessionInStatus(SessionStatus.READY_FOR_APPROVAL.getValue());
@@ -125,6 +135,48 @@ class SessionStateMachineTest {
         sessionService.markApproved(id);
 
         assertThat(statusOf(id)).isEqualTo(SessionStatus.EDITING.getValue());
+    }
+
+    // ===== M3-B 发布状态机三推进点(D-FSM-5/6/7)=====
+
+    /** D-FSM-5:APPROVED → DEPLOYING(release-agent 触发成功后由 DeploymentService 调用)。 */
+    @Test
+    void markDeploying_advancesFromApproved() throws Exception {
+        UUID id = createSessionInStatus(SessionStatus.APPROVED.getValue());
+
+        sessionService.markDeploying(id);
+
+        assertThat(statusOf(id)).isEqualTo(SessionStatus.DEPLOYING.getValue());
+    }
+
+    /** D-FSM-5:非 APPROVED 时静默跳过,不抛异常(幂等 + 前置守卫)。 */
+    @Test
+    void markDeploying_skipsWhenNotApproved() throws Exception {
+        UUID id = createSessionInStatus(SessionStatus.EDITING.getValue());
+
+        sessionService.markDeploying(id);
+
+        assertThat(statusOf(id)).isEqualTo(SessionStatus.EDITING.getValue());
+    }
+
+    /** D-FSM-6:DEPLOYING → DELIVERED(收到 SUCCESS 回执)。 */
+    @Test
+    void markDelivered_advancesFromDeploying() throws Exception {
+        UUID id = createSessionInStatus(SessionStatus.DEPLOYING.getValue());
+
+        sessionService.markDelivered(id);
+
+        assertThat(statusOf(id)).isEqualTo(SessionStatus.DELIVERED.getValue());
+    }
+
+    /** D-FSM-7:DEPLOYING → FAILED(收到失败回执或超时判定;ROLLBACK_REQUESTED 不在会话侧持久化)。 */
+    @Test
+    void markFailed_advancesFromDeploying() throws Exception {
+        UUID id = createSessionInStatus(SessionStatus.DEPLOYING.getValue());
+
+        sessionService.markFailed(id);
+
+        assertThat(statusOf(id)).isEqualTo(SessionStatus.FAILED.getValue());
     }
 
     /** 放宽后的 markEditingStarted:被拒后工程师重新取锁能回到 EDITING。 */
