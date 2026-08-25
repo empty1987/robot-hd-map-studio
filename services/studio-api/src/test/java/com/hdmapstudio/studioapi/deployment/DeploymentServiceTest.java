@@ -346,6 +346,9 @@ class DeploymentServiceTest {
                 Instant.now().minusSeconds(120), null, null);
         when(deploymentJobRepository.findDeployingJobsOlderThan(any(Instant.class)))
                 .thenReturn(List.of(stale));
+        // 修复后 scanTimeouts 对每条工单重新 findByIdForUpdate 加锁查询,返回同一实体供 applyFailure 改
+        when(deploymentJobRepository.findByIdForUpdate(stale.getId()))
+                .thenReturn(Optional.of(stale));
 
         newService().scanTimeouts();
 
@@ -354,6 +357,32 @@ class DeploymentServiceTest {
         assertThat(stale.getResult()).isEqualTo("TIMEOUT");
         assertThat(stale.getCompletedAt()).isNotNull();
         verify(sessionService).markFailed(sessionId);
+    }
+
+    /**
+     * 竞态修复覆盖:超时扫描查到 stale(DEPLOYING 快照),但加锁重查时已被 processReceipt
+     * 推进到 DELIVERED → 跳过,不覆盖成功终态、不回滚 current、不 markFailed。
+     */
+    @Test
+    void scanTimeouts_skipsJobsAlreadyAdvancedByReceipt() {
+        var stale = job("DEPLOYING", null, null,
+                Instant.now().minusSeconds(120), null, null);
+        when(deploymentJobRepository.findDeployingJobsOlderThan(any(Instant.class)))
+                .thenReturn(List.of(stale));
+        // 加锁重查时工单已被回执推进到 DELIVERED + current=候选包
+        var advanced = job("DELIVERED", null, packageId,
+                Instant.now().minusSeconds(120), Instant.now(), "SUCCESS");
+        when(deploymentJobRepository.findByIdForUpdate(stale.getId()))
+                .thenReturn(Optional.of(advanced));
+
+        newService().scanTimeouts();
+
+        // 不覆盖成功终态
+        assertThat(advanced.getStatus()).isEqualTo("DELIVERED");
+        assertThat(advanced.getCurrentStablePackageId()).isEqualTo(packageId);
+        assertThat(advanced.getResult()).isEqualTo("SUCCESS");
+        verify(sessionService, never()).markFailed(any());
+        verify(deploymentJobRepository, never()).save(any());
     }
 
     // ==================== getJob ====================

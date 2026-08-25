@@ -245,7 +245,19 @@ public class DeploymentService {
     public void scanTimeouts() {
         Instant threshold = Instant.now().minusSeconds(DEPLOYMENT_TIMEOUT_SECONDS);
         List<DeploymentJobEntity> stale = deploymentJobRepository.findDeployingJobsOlderThan(threshold);
-        for (DeploymentJobEntity job : stale) {
+        for (DeploymentJobEntity s : stale) {
+            // 重新加锁查询:超时扫描可能与迟到的成功回执并发(findDeployingJobsOlderThan 是无锁快照 SELECT)。
+            // FOR UPDATE 锁行后读到最新状态;若已被 processReceipt 推进到 DELIVERED/FAILED,幂等跳过,
+            // 避免把成功发布覆盖为 FAILED + 错误回滚 current(lost-update,破坏哈希链)。
+            DeploymentJobEntity job = deploymentJobRepository.findByIdForUpdate(s.getId()).orElse(null);
+            if (job == null) {
+                continue;
+            }
+            String status = job.getStatus();
+            if (!"DEPLOYING".equals(status)) {
+                log.debug("超时扫描命中但工单已被回执推进,跳过 jobId={} status={}", job.getId(), status);
+                continue;
+            }
             log.warn("发布工单超时,判 FAILED jobId={} triggeredAt={}",
                     job.getId(), job.getTriggeredAt());
             applyFailure(job, "TIMEOUT", "{\"reason\":\"deployment_timeout\"}");
