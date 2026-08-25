@@ -17,9 +17,18 @@
 | M1-3 子阶段 A | 编辑地基 + WAYPOINT 端到端打通(前端) | ✅ 完成(9 个任务 SDD + 1 轮整分支修复,136 Vitest + 6 相关 e2e 通过) |
 | M1-3 子阶段 B(第一片:CHANNEL) | 巡逻通道编辑工具(连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,177 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Important 已修复,其余延期到下一切片前处理) |
 | M1-3 子阶段 B(第二片:DOCK) | 停靠点编辑工具(单击贴地落点、属性表单含定位锚点标记、选中/编辑/删除)、FeatureFormShell 表单外壳提取 | ✅ 完成(10 个任务 SDD,后端/契约/revision-store 零改动,199 Vitest + 3 个真实全栈 e2e 通过;整分支评审 2 项 Important 已修复,其余延期到 FACILITY 切片前处理) |
-| M1-3 子阶段 B(剩余:ZONE/FACILITY/关系连接)、子阶段 C、M1-4 | ZONE(阻塞待产品决策,见 ADR-0001 第 6 节)/FACILITY 工具、关系连接、锁冲突/断网健壮性收尾 | 🔒 锁定(子阶段 B 第二片完成后启动) |
-| M2 | 质量与 Lanelet2 闭环 | 🔒 锁定 |
-| M3 | APP 审批与机器人交付 | 🔒 锁定 |
+| M1-3 子阶段 B(第三片:FACILITY) | 设施线编辑工具(停止线/减速带/门禁线,连续贴地落点、双击结束、属性表单、选中/编辑/删除) | ✅ 完成(11 个提交,后端/契约/revision-store 零改动,246 Vitest + 3 个真实全栈 e2e 通过;整分支评审 1 项 Critical + 2 项 Important 已修复,见下方章节) |
+| M1-3 子阶段 B(第四片:ZONE) | 区域编辑工具(禁行区/限速区/减速区/电子围栏,>=3 点多边形闭合、双击结束、属性表单、选中/编辑/删除)——ADR-0001 第 6 节的 Lanelet2 语义映射决策仍未解决,M1 阶段只做几何草绘层面的通用区域捕获,不在前端耦合任何业务语义,已经整分支评审确认 | ✅ 完成(10 个提交,无独立设计规格/实施计划文档,后端/契约/revision-store 零改动,246 Vitest + 3 个真实全栈 e2e 通过;整分支评审见 FACILITY 章节,FACILITY/ZONE 是同一次评审一并处理) |
+| **M1** | **单人直接 3D 编辑:编辑锁、幂等操作、五类对象工具、自动保存、ETag 冲突、锁冲突/断网健壮性** | **✅ 完成(M1 退出条件已验证,已合并至 master)** |
+| M1-3 子阶段 C(第一片:锁冲突/断网健壮性) | 锁冲突自动轮询重试、断网恢复 online 事件立即重试、真实双窗口/断网 e2e 验证 | ✅ 完成(6 个提交 SDD,后端/契约零改动,256 Vitest + 2 个真实双窗口/断网 e2e 通过;整分支评审 APPROVED,已合并至 master) |
+| M1-3 子阶段 B(关系连接)、子阶段 C 后续、M1-4 | 对象间关系连接工具(前端未开始,后端 FeatureRelationEntity/Repository 已在 M1-2 就位)、撤销重做/图层/快捷键等编辑体验 | 🔒 锁定(未启动) |
+| M2-1 | 契约扩展 + V4 迁移 + ValidationModule 骨架 | ✅ 完成(6 任务 SDD,120 tests,终审 WITH FIXES→修复后 scoped re-review APPROVED,已合并至 master) |
+| M2-2 | map-worker(INPUT/GEO 规则 + /internal/validate)+ studio-api 校验闭环(三终态推进) | ✅ 完成(11 任务 SDD,studio-api 128/128 + map-worker 48/48,终审 1 HIGH 已修 APPROVED,已合并至 master) |
+| M2-3 | TOPO-2xx + BIZ-3xx 校验规则(map-worker)+ M2-2 遗留 3 MEDIUM 清理 | ✅ 完成(8 任务 SDD,studio-api 132/132 + map-worker 81/81,退出条件三类问题阻断+锚点定位已验证,已合并至 master) |
+| M2-4 | 前端 validation-panel + 问题三维定位 + 修复—复检闭环 | ✅ 完成(7 任务 SDD,studio-web 276/276 + e2e 真实后端闭环 PASS;全分支广审 APPROVE_WITH_MINOR,1 MEDIUM 网络错误反馈已修,已合并至 master) |
+| M2-5 | Lanelet2 拓扑缝合 + .osm 生成 + 回读验证 + MinIO 上传 + /internal/build 端点 | ✅ 完成(7 任务 SDD,map-worker 18/18 单元测试 + 真实 compose e2e 连通夹具产出 .osm 且上传 MinIO;缝合算法含 ADR-0001 反证 T5、regulatory_element 最小合规条目经 lanelet2 API 逆向验证) |
+| M2 | 质量与 Lanelet2 闭环 | ✅ 完成(M2-1~M2-6 全部完成,退出条件详见下方各节) |
+| M3 | APP 审批与机器人交付 | ✅ 完成(M3-A + M3-B) |
 
 ## M0-1:Workspace / Contracts / Compose 骨架
 
@@ -495,6 +504,548 @@ M0-5 合并后首次真人工在浏览器里打开 `demo:m0` 产出的会话(此
 - `FeatureFormShell.tsx`(`{testId,mode,validationError,errorMessage,onSubmit,onCancel,onDelete,children}`)是 ZONE/FACILITY 的固定接口——新表单组件直接建在这个外壳上,不要再各自实现一遍提交/取消/删除二次确认/双 alert。
 - `startDockDraft`/`startWaypointDraft` 这类单点类对象的 store action 保持独立而非合并成通用 `startPointDraft(featureType,...)`——`PendingDraft` 判别联合的清晰性优先于省一个函数,这个取舍在两个同构 action 时就已经做过一次决定,FACILITY(折线类)不受影响,但如果后续还有第三个单点类对象,应该重新评估这个取舍是否仍然成立。
 - **FACILITY 切片的实施计划必须包含一个显式的"更新 `docs/implementation-status.md`"任务**——这是 CHANNEL、DOCK 两个切片各自的整分支评审都点出的同一个缺口,不能再指望"评审时顺手记得改"。
+
+## M1-3 子阶段 B(第三片):FACILITY 编辑工具
+
+**范围**:设施线(`FACILITY`:停止线/减速带/门禁线)编辑工具——连续贴地落点、双击结束绘制、属性表单(设施类型/风险等级)、折线 marker 渲染与选中、编辑、删除。与 CHANNEL 同属 LineString 折线族,交互完全同构(复用同一套贴地拾取 + `confident` 判定),draft action 按 CHANNEL 稳定性隔离原则各自独立实现,不合并。后端 `FeatureStructuralValidator`、契约、`revision-store` **零改动**。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-22-m1-3b-facility-design.md](superpowers/specs/2026-08-22-m1-3b-facility-design.md) / [docs/superpowers/plans/2026-08-22-m1-3b-facility.md](superpowers/plans/2026-08-22-m1-3b-facility.md)。
+
+### 测试结果
+
+- 新增 3 个 FACILITY e2e 用例(创建持久化+刷新后仍在、点数不足阻塞、MAP_REVIEWER 只读),连同后续 ZONE 切片一并计入下方合并统计。
+
+## M1-3 子阶段 B(第四片):ZONE 编辑工具
+
+**范围**:区域(`ZONE`:禁行区/限速区/减速区/电子围栏)编辑工具——>=3 点连续贴地落点、双击结束并自动闭合多边形、属性表单(区域类型/启用/限速)、Polygon marker 渲染(半透明填充面 + 闭合边线)与选中、编辑、删除。与 CHANNEL/FACILITY 同属多点绘制族,交互同构但多一步闭合逻辑。无独立设计规格/实施计划文档(直接在 FACILITY 已确立的模式上实现)。后端 `FeatureStructuralValidator`、契约、`revision-store` **零改动**。
+
+**ADR-0001 第 6 节记录的产品决策仍未解决**:禁行区/电子围栏这类约束在 Lanelet2 里怎么建模(是否需要编入 `.osm` 本身、走 `Area` 图元的 hole 机制,还是喂给团队自研规划算法的旁路文件),取决于"Autoware 自带规划模块与自研算法的分工边界"这个尚待用户给出的问题,与 ZONE 本身的几何编辑能力无关——**M1 阶段的 ZONE 只做几何草绘层面的通用区域捕获,不在前端耦合任何业务语义**(`zoneType` 只是展示用枚举标签,不参与任何渲染/校验分支)。整分支评审专门核查过这一点,确认没有违反。
+
+### 测试结果(FACILITY + ZONE 合并统计,ZONE 是两片中最后完成的)
+
+- `pnpm --filter studio-web run test` → 42 test files,**250 tests,0 failures**(含本次整分支评审修复新增的 4 个 `disposeGroupChildren` 测试)
+- `pnpm --filter studio-web run typecheck` → 0 errors
+- `pnpm --filter studio-web run build` → 0 errors
+- `pnpm run lint`(仓库根目录)→ 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright,非无头模拟)→ FACILITY/ZONE 各 3 个用例(创建持久化+刷新后仍在、点数不足阻塞、MAP_REVIEWER 只读)+ WAYPOINT/CHANNEL/DOCK 既有用例共 15 个全部通过,连跑两次稳定
+
+### 整分支评审发现、已修复(FACILITY + ZONE 是同一次整分支评审一并处理,提交范围 `c214723..7d6645b`)
+
+- **Critical:`finalizeChannelDraftPoints`/`finalizeFacilityDraftPoints`/`finalizeZoneDraftPoints` 假设"双击只比单击多派发一次 click",双击收尾在真实浏览器里 100% 残留重复顶点**——用独立 Playwright 实验实测证实 dblclick 本身会触发 2 次 click(不是 1 次)。真实的"单击占位 + 双击收尾"手势会让累计数组末尾出现 2~3 个重复坐标,原先的 `points.slice(0, -1)` 只砍一刀,CHANNEL/FACILITY 因此提交出一段零长度线段,ZONE 更严重——多边形外环中间嵌入一条退化的零长度边。后端 `FeatureStructuralValidator` 不校验相邻坐标是否重复,这类脏数据会被静默接受并落库。这个问题在 CHANNEL 切片就已存在(此前的 Deferred 记录把它描述得偏轻,当作"边界情况"),FACILITY/ZONE 把同一有缺陷的模式机械复制了一遍,ZONE 上的表现比 CHANNEL/FACILITY 更差。**修复**:三处 `finalize*DraftPoints` 改为"持续剥离末尾连续重复坐标"取代"只砍最后一个"；三处单元测试原先都是手工构造"只多 1 个重复点"的假数据,改用真实点击语义构造输入；三个 e2e "创建持久化"用例新增对实际提交 geometry 坐标数组长度的断言,并用 `git stash` 反证验证过:回退到旧逻辑后这三条新断言确实会失败(真实捕获到提交了 3/3/5 个点而不是期望的 2/2/4 个点)。
+- **Important:OrbitControls 左键拖拽旋转相机结束后浏览器仍会派发一次原生 click,在多点绘制模式下插入误触顶点**——这是 CHANNEL 切片就记录、并被明确标注"优先级已提升为 ZONE 切片开始前处理"的问题,ZONE 落地时未处理。**修复**:`SceneCanvas.tsx` 的 `handleClick` 新增基于 `mousedown`→`click` 像素位移的拖拽判定,超过阈值(5px)视为拖拽手势,不当作绘制点击。
+- **Important:marker/绘制中预览 `group.clear()` 只摘除场景图节点,不 `dispose()` 底层 `BufferGeometry`/`Material`,ZONE 的填充面(`ShapeGeometry`+`Mesh`)让泄漏速率显著提高**——`markerGroup` 的 `useEffect` 依赖 `selectedFeatureId`,意味着每次点选切换任意对象都会对全部已有 feature 重建一遍全部 marker。这是 WAYPOINT 时代就存在、CHANNEL 切片已记录的问题,ZONE 引入的填充面材质让影响面进一步扩大。**修复**:新增 `disposeGroupChildren.ts`(递归 `traverse` 处理嵌套 Group,如 `ZoneMarker` 的填充面+边线两层结构),在四处 marker/绘制中预览 group 的 `clear()` 前调用,并在组件卸载 `cleanup` 里补一次(此前完全没有处理,最后一批 marker 会在组件卸载时永久泄漏)。
+- **ZONE 业务语义中立性核查:通过**——审查了 `zoneOperations.ts`/`ZoneForm.tsx`/`ZoneMarker.ts`/`FeatureInspectorPanel.tsx` 的 ZONE 分支,未发现任何基于 `zoneType`(如 `NO_GO_ZONE`)的条件分支、渲染差异或校验差异,`zoneType`/`speedLimitKph`/`enabled` 均为原样透传的展示属性。M1 阶段约束未被违反。
+
+### Deferred 项(整分支评审裁定,推迟到关系连接切片开始前处理)
+
+延续 DOCK 切片记录的第 3/5/6 项(geometry 运行时形状防御缺失、`ChannelForm.tsx`/`WaypointForm.tsx`/`DockForm.tsx` 对 `errorMessage` prop 注释状态不一致、`WaypointMarker.ts` 航向圆锥旋转公式与注释矛盾)仍未处理,FACILITY/ZONE 没有让它们变得更紧迫,继续推迟。第 1 项(`SceneCanvas.tsx` 的 `handleClick` 重复的贴地拾取+失败处理代码)本次从三段变成五段(`create-waypoint`/`create-channel`/`create-dock`/`create-facility`/`create-zone`),影响面持续扩大,建议在关系连接切片前抽取 `pickConfidentGroundOrReport(event): GroundPosition | null`。第 4 项(OrbitControls 拖拽误触顶点)、DOCK 记录的 GPU 资源释放遗留项已在本次修复,从待办列表移除。新增:
+
+1. **`buildZoneMarker`/`buildFacilityMarker` 对 `feature.geometry`/`feature.properties` 的 `as unknown as XxxGeometry` 解构没有运行时形状校验**——与上述 geometry 防御缺失是同一类问题的第 4/5 份拷贝(线性叠加,不是本次放大),但当前已有 5 种对象类型共享同一个 marker 重建 `useEffect`,一条脏数据能让全部 marker 一起从画布消失,风险面已经不小,建议下一次专门治理 marker 层时优先处理。
+2. **FACILITY/ZONE 的 `UPDATE_FEATURE` 提交路径(`FeatureInspectorPanel.tsx` 对 `geometry.coordinates` 的解构重组)缺提交断言测试**——与 CHANNEL/DOCK 已记录的同类缺口一致,只测试了"编辑表单初始值正确回填",没有测试"提交后 enqueue 的 payload 坐标是否正确"。
+3. **`cancelFacilityDraft`/`cancelZoneDraft` 与既有的 `cancelChannelDraft` 一样不清空 `pickError`**——是同一模式的第 2/3 份拷贝,严重度未随本次改动提升,继续留在 Deferred。
+
+### 交接契约(关系连接切片固定接口,延续子阶段 A/B 已确立的部分)
+
+- `finalize*DraftPoints`(`toolStore.ts`/`facilityOperations.ts`/`zoneOperations.ts`)现在统一用"持续剥离末尾连续重复坐标"处理双击收尾,不是"只砍最后一个"——如果关系连接或后续对象类型需要新的多点绘制手势,复用这个模式而不是原样照搬旧的 `slice(0, -1)`。
+- `disposeGroupChildren(group)`(`scene-renderer/disposeGroupChildren.ts`)是清空/重建任意 three.js `Group` 前的固定前置步骤——新增 marker 类型或新的场景 group 时,在 `group.clear()` 之前调用它,不要重新发明一遍手动 dispose 逻辑。
+- `SceneCanvas.tsx` 的 `handleClick` 现在内置了基于 `mousedown` 位移的拖拽/点击区分——任何新增的 `create-xxx` 绘制模式分支都会自动受益于这个判定,不需要各自实现。
+
+## M1-3 子阶段 C(第一片):锁冲突 / 断网健壮性收尾
+
+**范围**:M1 退出条件"锁冲突和断网待提交队列可正确处理"此前只有 mock 级别单元测试覆盖,没有真实浏览器/真实双开窗口/真实断网的端到端验证。本片补上这两半条退出条件的自动化恢复能力 + 真实 e2e 证据,不涉及撤销/重做、快捷键、图层面板(各自独立后续切片)。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m1-3c-lock-network-resilience-design.md](superpowers/specs/2026-08-23-m1-3c-lock-network-resilience-design.md) / [docs/superpowers/plans/2026-08-23-m1-3c-lock-network-resilience.md](superpowers/plans/2026-08-23-m1-3c-lock-network-resilience.md)。
+
+**提交范围**: `6278f30..c0d3dbb`(6 次提交,8 个文件,434 次插入)
+**分支**: `m1-2-feature-module`
+
+### 产出物
+
+- **锁冲突自动轮询重试**(`5cc4bbc` + `3c34836`):`initialize()` 首次取锁遇到 `LOCK_CONFLICT`(`lockState="conflict"`)时,新增固定 5s 间隔后台轮询(`conflictRetryScheduler` + `scheduleConflictRetry()` + `retryAcquireLock()`),直到取锁成功转 `"held"` 或页面关闭(`teardown()` 清理),不再要求用户手动刷新。`retryAcquireLock()` 受 `generation` 世代计数器保护,模式与 `renewLock()` 一致。Task 1 评审发现 `initialize()` 与 `retryAcquireLock()` 的取锁+加载逻辑重复,抽出私有 `acquireLockAndLoadFeatures()` 共享函数消除重复(`3c34836`),保留了行为不对称性(initialize 重新抛出非 `ApiClientError`,retryAcquireLock 吞掉+重新调度)。
+- **断网恢复 online 事件立即重试**(`74d56c0`):`saveStatus` 处于 `"retrying"`/`"error"` 且有待提交操作时,监听 `window` 的 `online` 事件(`handleOnline()`),一旦触发就取消当前退避定时器、立即 `flush()`,不等下一个指数退避间隔。监听器在 `initialize()` 注册、`teardown()` 移除,与 `keydown`/`resize` 监听器同生命周期管理模式。
+- **锁冲突文案改为进行时表述**(`e43fb00`):`describeLockStatus` 的 `"conflict"` 分支文案从"编辑锁被占用,当前为只读模式"改为"编辑锁被占用,当前为只读模式(正在自动等待锁释放…)",体现后台正在自动重试,而不是让用户以为页面卡死需要手动刷新。
+- **双窗口锁冲突 e2e**(`333f047`):两个独立 `browserContext` 分别 `goto` 同一 `sessionId`(使用不同 JWT 主体 `viewerTokenA`/`viewerTokenB`),验证窗口 B 的 `edit-lock-status` 显示只读/等待文案、`tool-bar` 不可见;关闭窗口 A 的页面后(心跳停止 → 45s TTL 过期),窗口 B 在 5s 轮询间隔内自动恢复为"持有中"、`tool-bar` 出现。另含一个只读状态下 tool-bar 保持隐藏的用例。
+- **断网重放 e2e**(`c0d3dbb`):`context.setOffline(true)` 断网后创建 WAYPOINT(提交失败进入 `retrying`,断言 `save-status` 显示"网络连接失败"),`context.setOffline(false)` 恢复网络后,断言在 5s 内 `save-status` 变为"已保存"(证明是 online 事件触发的立即重试,不是恰好等到了下一个指数退避间隔);`page.reload()` 后断言对象仍在(不丢失、不重复提交)。
+
+### 测试结果
+
+- `pnpm --filter studio-web run test` → 42 test files,**256 tests,0 failures**(在子阶段 B 收尾 250 的基础上新增 6 个单元测试:锁冲突轮询重试序列、teardown 取消轮询、online 事件立即重试、online 事件无待提交操作时空转、generation 世代保护×2)
+- `pnpm --filter studio-web run typecheck` → 0 errors
+- `pnpm --filter studio-web run e2e`(真实 Docker Compose 全栈 + Playwright)→ 新增 2 个用例(`lock-conflict` 双窗口自动恢复 ~48s + 只读状态隐藏 tool-bar ~9s;`network-resilience` 断网重放 ~8s),连同既有用例全部通过
+
+### 生产缺口(已确认,本片未修复)
+
+**关闭标签页时不释放编辑锁**——`App.tsx` 没有 `beforeunload`/`pagehide` 处理程序,关闭标签页不会触发 `teardown()`/`releaseLock()`。锁依赖服务端 45s TTL 过期后才释放(心跳停止 → TTL 到期 → 另一窗口的 5s 轮询恢复取锁)。设计规格的数据流假设("用户关闭页面/离开会话 → teardown() → releaseLock()")与生产代码不一致。未在本片修复的原因:`sendBeacon` 不能携带 `X-Lock-Token` 请求头(`releaseLock` 端点要求该头,见 `RevisionController.java:51-57`);`fetch(..., {keepalive:true})` 可以携带但跨浏览器可靠性需要独立设计决策,超出本片范围。这是一个真实的生产缺口,需要后续切片专门处理。
+
+### Deferred 项(整分支评审待执行,以下为任务级评审已搁置的 Minor)
+
+1. `network-resilience.spec.ts:35` — `const canvas` 在 `:27` 处 `getByTestId("scene-canvas")` 断言可见后重新声明,轻微重复,非阻塞。
+2. `lock-conflict.spec.ts` 恢复测试有一条断言未加显式 `timeout`(其他同测试内的断言都有),依赖 Playwright 默认超时,非阻塞。
+3. Task 1 评审记录的 `initialize()` 非 `ApiClientError` rethrow 路径(`useRevisionStore.ts:119→329`)无直接单元测试断言 promise rejects——预存缺口,非本片引入。
+
+### 交接契约(后续切片固定接口)
+
+- `conflictRetryScheduler`/`scheduleConflictRetry`/`handleOnline` 建立的"后台自动恢复 + 世代计数器保护"模式,是后续任何需要"暂时失败、条件满足后自动恢复"场景的固定参照实现,不要重新发明一套定时器管理方式。
+- `LOCK_CONFLICT_RETRY_INTERVAL_MS = 5000`(`scheduler.ts`)与 `LOCK_HEARTBEAT_INTERVAL_MS = 15000` 同量级;`LOCK_TTL = 45s`(`RevisionService.java:47`)是关闭标签页后锁的过期窗口。
+- 后端锁以 JWT 主体(`authentication.getName()`)为键,不同浏览器窗口需要不同令牌才能真正冲突——双窗口测试用 `viewerTokenA`/`viewerTokenB`(不同 JWT 主体)。
+
+## M2-1:契约扩展 + V4 迁移 + ValidationModule 骨架
+
+**范围**:质量与 Lanelet2 闭环(M2)的后端地基。建立"冻结草稿快照 → 创建 ValidationRun → 查询结果"链路骨架。本片**不实现校验规则、不调 map-worker**,`ValidationRun` 创建后停在 `RUNNING`,交由 M2-2 接入 Worker 后填充 `PASSED`/`BLOCKED`/`FAILED` 与 `ValidationIssue`。前端的 `validation-panel` 模块本片不涉及。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md](superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md) / [docs/superpowers/plans/2026-08-23-m2-1-validation-module.md](superpowers/plans/2026-08-23-m2-1-validation-module.md)。
+
+**提交范围**: `c0be027..cd70445`(5 次提交,6 任务 SDD)
+**分支**: `m2-1-validation-module`(从 master `c0be027` 切出,合并前状态)
+
+### 产出物
+
+- **契约扩展(Task 1, `b09b244`)**:`packages/contracts/openapi/studio-api.yaml` 新增 4 个 schema(`ValidationSummary`/`ValidationRun`/`ValidationIssueAnchor`/`ValidationIssue`)、4 个错误码(`VALIDATION_RUN_NOT_FOUND`/`VALIDATION_NOT_PASSED`/`BUILD_FAILED`/`SNAPSHOT_NOT_FOUND`,插入在 `VALIDATION_ERROR` 与 `INTERNAL_ERROR` 之间)、3 个端点(`POST /map-sessions/{sessionId}/revision/validate`、`GET /validation-runs/{runId}`、`GET /validation-runs/{runId}/issues`,均带 security 块);新增 `validation.typecheck.ts` 断言关键类型;`GeneratedContractsSmokeTest` 补 4 个模式存在性断言。范围外捆绑修复(base `c0be027` 的 bootstrap 本就坏的):`pointcloud`/`session.typecheck.ts` 补 `pointCount:1024`,`eslint.config.mjs` ignores 加 `.claude/**`(各 1 行,经评审核实必要)。
+- **V4 迁移(Task 2, `9c0c101`)**:`V4__validation_module.sql`(66 行,3 张表 `revision_snapshot`/`validation_run`/`validation_issue`,含逐字保留的中文设计原理注释;`revision_snapshot` 只增不建 UPDATE 路径;不建 `map_package` 表——推迟到 M2-6,用 `.doesNotContain("map_package")` 断言加固)。`FlywayMigrationTest` 新增 `v4CreatesValidationTables` 用例(内联 information_schema 查询 + `.doesNotContain("map_package")` 防御)。
+- **规范化序列化(Task 3, `ab1ca6a`)**:`SnapshotSerializer.java`(纯函数工具,无 Spring 依赖)——草稿快照的规范化 JSON 序列化 + sha256 哈希。"双保险":ObjectMapper `copy()` + `ORDER_MAP_ENTRIES_BY_KEYS` 开启 + 显式 `sortKeysDeep` 递归(Map→TreeMap,List 不排序保留几何顶点顺序);features/relations 按 `id.toString()` 排序;origin 的 BigDecimal 坐标经 `canonicalDecimal()`(`stripTrailingZeros().toPlainString()`)规范化,消除 `1.0` vs `1.00` 标度差异、避免科学计数法。`SnapshotSerializerTest` 8 个用例覆盖确定性/顺序无关性/标度无关性/null 安全/哈希格式。
+- **实体与仓库层(Task 4, `4fa0592`)**:6 个文件(258 行)映射 V4 三表到 Spring Data JDBC。三个实体(`RevisionSnapshotEntity`/`ValidationRunEntity`/`ValidationIssueEntity`)均遵守 `Persistable<UUID>` 双构造器模式(无参构造器 `isNew=true` 走 INSERT;`@PersistenceCreator` 全参构造器 `isNew=false` 走读回),与 M1-2 `SemanticFeatureEntity` 逐字节一致。`anchorX/Y/Z=double` 匹配 `DOUBLE PRECISION NOT NULL`,`featureId` 可空 UUID 匹配列定义。派生查询 `findByRevisionIdOrderByStartedAtDesc`/`findByValidationRunId` 解析为匹配 V4 索引的 SQL。启动日志确认 "Found 10 JDBC repository interfaces"(原 7 + 新 3)。
+- **ValidationService + Controller(Task 5, `cd70445`)**:`ValidationService.startValidation` 在单个 `@Transactional` 内完成:校验会话/草稿/资产 → `SnapshotSerializer.serialize` → `sha256` → 落库不可变 `RevisionSnapshotEntity` → 创建 `RUNNING` 状态 `ValidationRunEntity`(`RULE_SET_VERSION = "2026.1"` 常量)。另含 `getValidationRunOrThrow`、`listIssues` 只读方法。`ValidationController` 三个端点(POST=`MAP_EDITOR`,两个 GET=四读角色)。`RevisionService` 新增 `getRevisionEntityBySessionOrThrow`(复用已注入的 repository),`AssetService` 新增 `getAssetOrThrow`(组合既有 `findByIdOrThrow`+`toApiModel`)。`ValidationApiIntegrationTest` 7 个用例(快照冻结/幂等哈希/查询/空问题列表/404/权限边界/无 token 拒绝)。
+- **文档收尾(Task 6)**:本节即 Task 6 产出。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → **119 tests,0 failures,0 errors**(M1 102 + SnapshotSerializer 8 + Validation 集成测试 7 + Task1 冒烟增量 + 既有)
+- `pnpm run bootstrap` → 退出码 0(install/generate/typecheck/lint 四段全过)
+- CORS 复核:`CorsConfig.java` 已含 `allowedMethods=[GET,POST,DELETE]` + `allowedHeaders` 含 `X-Lock-Token`(M1-3A 已扩展),新端点仅用 GET/POST、无新自定义头,**无需改动**
+
+### 核心不变量保持
+
+1. **哈希链可追溯**:`PointCloudAsset.sha256 → revisionSnapshotHash`(本片建立)→ lanelet2Sha256(M2-6)→ 包清单。`SnapshotSerializer` 确定性是基础——同内容多次冻结产出逐字节相同的 `revisionSnapshotHash`(`identicalDraftContentProducesIdenticalSnapshotHash` 锁定)。
+2. **快照不可变**:`revision_snapshot` 只增不建 UPDATE 路径;构建(M2-6)将复用同一份快照,保证验证的内容 == 构建的内容。
+3. **两种失败语义**:`ValidationRun.status=FAILED`(系统故障,Worker 崩溃/超时)vs `BLOCKED`(业务结论,存在阻塞问题)。本片仅定义枚举,run 停在 RUNNING。
+4. **服务单入口**:ValidationService 仅通过 `SessionService`/`RevisionService`/`AssetService`/`FeatureService` 访问数据,未直连 `MapRevisionRepository`/`PointCloudAssetRepository`。
+
+### Deferred 项(任务级评审搁置的 Minor,留待整分支终审统一处理)
+
+1. `SnapshotSerializer.sortKeysDeep` 是冗余死代码(Jackson `ORDER_MAP_ENTRIES_BY_KEYS` 本就递归排序所有 Map)。无害且正确,作为纵深防御可保留,但其注释("只靠 ORDER_MAP_ENTRIES_BY_KEYS 不够")技术上不准确,需修正为"纵深防御,以防配置被移除"。
+2. `SnapshotSerializer.sortKeysDeep` 上的 `@SuppressWarnings("unchecked")` 不必要(方法体无非受检转换),无害可移除。
+3. 确定性依赖"properties 不含 BigDecimal"这一外部事实,未在序列化器内强制。当前属实(`FeatureService.readJson` 用 Spring Boot 默认 ObjectMapper,未启用 `USE_BIG_DECIMAL_FOR_FLOATS`,数值反序列化为 Double/Integer),但若未来配置变更启用 BigDecimal 浮点反序列化,properties 中的 BigDecimal 会绕过 `canonicalDecimal` 静默破坏哈希链。防御性修复:在 `sortKeysDeep` 叶子节点对 BigDecimal 走 `stripTrailingZeros().toPlainString()`。
+
+### 交接契约(M2-2 固定接口)
+
+- `ValidationService.startValidation` 是冻结草稿快照、创建 `ValidationRun` 的唯一入口;M2-2 接入 map-worker 后,Worker 完成校验回写 `status`/`summary`/`finishedAt` + 落库 `ValidationIssue`,不重新发明快照冻结逻辑。
+- `SnapshotSerializer.serialize(features, relations, SnapshotContext)` + `sha256(canonicalJson)` 是哈希链的唯一计算方式;M2-6 构建 Lanelet2 时若需对同一快照再次取哈希,必须复用此序列化器,不得另写一份 JSON 规范化。
+- `revision_snapshot.snapshot_hash` 上无 UNIQUE 约束(设计允许同内容多次校验,跨测试/跨次校验积累快照是预期行为);M2-2 若要查"该草稿最近一次校验",用 `ValidationRunRepository.findByRevisionIdOrderByStartedAtDesc`。
+- `RULE_SET_VERSION = "2026.1"` 定义在 `ValidationService`;M2-2 规则集演进时同步更新此常量与 `ValidationSummary.ruleSetVersion`。
+- `map_package` 表本片未建(M2-6 才建),`FlywayMigrationTest` 用 `.doesNotContain("map_package")` 守住这一边界——若未来迁移误提前建表,本片测试即失败。
+- CORS 无需扩展:新端点仅 GET/POST,无新自定义头。
+
+## M2-2:map-worker(INPUT/GEO 规则)+ studio-api 校验闭环
+
+**范围**:M2 质量闭环的第一个 Python 服务 + studio-api 把 M2-1 停在 `RUNNING` 的 `ValidationRun` 推进到终态。新建 `services/map-worker`(FastAPI + pydantic + shapely,无状态、无 DB、不持久化任何东西),实现坐标/几何基础层 + INPUT-0xx(输入完整性)+ GEO-1xx(几何自洽)两类规则 + `POST /internal/validate` 端点;studio-api 侧 `MapWorkerClient` 同步调用 worker、`ValidationService.runToCompletion` 把 worker 返回的问题回写为 `PASSED`/`BLOCKED`/`FAILED` 三终态,并 DRY 抽取 `ManifestService`(读 manifest 包围盒供 worker 用)。前端 `validation-panel` 本片不涉及。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md](superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md) / [docs/superpowers/plans/2026-08-23-m2-2-map-worker-input-geo-rules.md](superpowers/plans/2026-08-23-m2-2-map-worker-input-geo-rules.md)。
+
+**提交范围**: `7688846..85b83fc`(5 次实现提交 + 1 次 H1 修复 + 1 次计划源文本同步,11 任务 SDD,40 个文件,+1719/-55)
+**分支**: `feat/m2-2-map-worker-input-geo-rules`(从 master `7688846` 切出,fast-forward 合并至 master,feature 分支已删除)
+
+### 产出物
+
+- **map-worker Python 骨架 + Dockerfile + compose(Task 1, `449c82e`)**:多阶段镜像构建(Python 3.11-slim + venv),`app/main.py` FastAPI 应用 + 占位 `/internal/validate` 端点;`infra/compose/docker-compose.yml` 新增 `map-worker` 服务块(端口 4001,依赖 `studio-api`);`pyproject.toml` 锁定 FastAPI/uvicorn/pydantic/shapely/pytest。`COPY services/map-worker/app ./app`(build context=仓库根,与 asset-worker 写法一致)。
+- **坐标基础层 `coordinates.py`(Task 2, `fa87ca3`)**:`project_local_to_latlon(x, y, srid)` 经 EPSG:4547(高斯-克吕格)反算经纬度;`reverse_project` 单测覆盖正向/反向/纬度余弦缩放。修正了计划 brief 测试 `test_reverse_project_x_scaled_by_cos_latitude` 的解构 bug(`lon_low_lat, _ =` 取了 lat 而非 lon → `_, lon_low_lat =`)。
+- **GeoJSON 解析 `features.py`(Task 3, `79ebf83`)**:`parse_snapshot(content: str) -> Snapshot` 解析快照 JSON 为 pydantic 模型(`ParsedFeature`/`ParsedRelation`),snake_case 字段 + `alias_generator=to_camel` + `populate_by_name=True` 使 JSON 键为 camelCase(与 Java 端契约一致)。6 个单测覆盖五类对象解析。
+- **shapely 几何封装 `geometry.py`(Task 4, `ff2f4e4`)**:`points_of(feature)` 统一从 Point/LineString/Polygon 取坐标点列表;`feature_centroid`/`is_closed`/`is_simple`/`is_valid` 几何判定。修正了 brief 两处测试数据缺陷(3 点 ring 与 `len>=4` 矛盾、三角形 ring 与期望正方形质心矛盾),实现代码逐字未改。
+- **INPUT-0xx 规则 `rules_input.py`(Task 5, `a7b21ae`)**:`INPUT-101`(srid 缺失/非法)、`INPUT-102`(origin 缺失/不完整)输入完整性规则。4 个单测。
+- **GEO-1xx 规则 `rules_geometry.py`(Task 6, `55f630e`)**:`GEO-101`(通道/设施线不闭合)、`GEO-102`(区域外环自交)、`GEO-103`(区域多边形不有效)几何自洽规则;锚点用对象几何质心(`feature_centroid`),点数不足时手算均值(修正 brief `feature_centroid(f) if pts else (0,0,0)` 的 shapely 构造崩溃缺陷)。11 个单测,全量 40 passed 无回归。
+- **runner + 端点 `runner.py`/`main.py`(Task 7, `fe8b1c3`)**:`run_validation(request)` 编排(INPUT 规则 → GEO 规则 → 聚合 `ValidationSummary`),`POST /internal/validate` 端点消费 pydantic 模型,422 处理 pydantic 校验失败。48 passed 全绿。
+- **ManifestService 抽取(Task 8, `c90b48c`)**:`com.hdmapstudio.studioapi.asset.ManifestService.readManifest(manifestUri)` 从 MinIO 读 manifest.json(内部客户端 `@Qualifier(MinioConfig.INTERNAL)`,不预签名),供 `ValidationService.buildWorkerRequest` 取包围盒。`ManifestServiceTest` 2 个 + `ManifestSuccessPathIntegrationTest` 2 个回归。修正 4 处 brief 疏漏(MinioClient Qualifier、GetObjectResponse 第4参 `String`、Mockito checked 异常、Controller catch 块编译)。
+- **MapWorkerClient + 配置 + DTO(Task 9, `b53e998`)**:`MapWorkerClient.validate(MapWorkerRequest)` 同步 HTTP 调用 `map-worker:4001/internal/validate`,`MapWorkerCallException` 封装 4xx/5xx/超时;`MapWorkerConfig` 配置 `RestClient` 超时(用 Spring Boot 3.3.4 API `ClientHttpRequestFactorySettings.DEFAULTS` + `ClientHttpRequestFactories.get`,非 brief 写的 3.4+ `ClientHttpRequestFactoryBuilder`);`MapWorkerRequest`/`MapWorkerResponse` record DTO(`Issue`/`Anchor`/`Summary`);traceId 从 MDC 读作 `X-Trace-Id` 头透传。4 个单测。
+- **ValidationService 终态推进(Task 10, `7e4a2e2`)**:`runToCompletion(runId)` 在 M2-1 的 TX1 提交后执行(自身非事务):`buildWorkerRequest`(取快照 content 自洽解析 source 段 + manifest 包围盒)→ `mapWorkerClient.validate` → `finalizeValidationRun`(TX2 编程式 `TransactionTemplate` 原子写 status/issues/summary)。三终态:worker 返回有 BLOCKING issue → `BLOCKED`,无 BLOCKING → `PASSED`,任何异常 → `finalizeAsFailed`(TX2 写 `FAILED` + 空 summary,reason 进日志不进 summary,约束 6)。`SnapshotSerializerTest` 9/9 绿。
+- **校验闭环集成测试 + compose 验证(Task 11, `a82bc32`)**:`ValidationApiIntegrationTest` 重写为 9 个用例(PASSED/BLOCKED/FAILED 三终态各一 + 权限/404/哈希一致),`@MockBean(MapWorkerClient/ManifestService)` + `@BeforeEach` lenient 默认绿桩 + `prepareManifestUri` helper(GET 会话取 assetId → PATCH manifest with SYSTEM_WORKER token)。补 `private static final Logger log` + `finalizeAsFailed log.warn`(修 Task 10 MEDIUM:reason 原先被静默吞)。compose 构建冒烟 422(pydantic 校验失败,符合 4xx 期望)。
+- **H1 修复(终审 HIGH, `147bb93`)**:`runToCompletion` worker 调用 catch 原仅 `MapWorkerCallException`,worker 返回 2xx 但响应体反序列化失败(如 featureId 非 UUID)抛 `RestClientException` 逃逸 → run 永久卡 `RUNNING`,违反约束 6。拓宽为 `catch (Exception e)` → `finalizeAsFailed`。ValidationApiIntegrationTest 9/9 + 全量 128/128 无回归。
+- **计划源文本同步(`85b83fc`)**:4 处 brief 测试修正(test_reverse_project 解构、test_is_closed 4 点闭合环、test_feature_centroid_polygon 闭合正方形、GEO-101 锚点手算均值)合并前提交到 feat 分支,确保 master 上文档与实现匹配。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → **128 tests,0 failures,0 errors**(M2-1 的 120 + ManifestServiceTest 2 + MapWorkerClientTest 4 + ValidationApiIntegrationTest 重写增量 + H1 修复无回归)
+- `services/map-worker` venv pytest → **48 tests,0 failures**(coordinates 4 + features 6 + geometry 15 + rules_input 4 + rules_geometry 11 + runner/end-to-end 8)
+- `pnpm run bootstrap` → 退出码 0
+- compose 构建冒烟:`docker compose -f infra/compose/docker-compose.yml build map-worker` 成功;`POST http://localhost:4001/internal/validate` 空体 → **HTTP 422**(pydantic 校验失败,返回 missing 字段提示 snapshotId/snapshotContent/pointCloudMeta,Task 7 错误处理器生效)
+
+### 核心不变量保持
+
+1. **哈希链可追溯(约束 1/5/7)**:`SnapshotSerializer` source 段(`pointCloudAssetId`/`pointCloudSha256`/`srid`/`origin`)与 `buildWorkerRequest` 解析自洽;`ValidationRun` 指向 TX1 冻结的不可变快照;`RULE_SET_VERSION = "2026.1"` 不变。worker 读的是冻结内容,用户校验期间继续编辑不影响本次结论。
+2. **两种失败语义(约束 6)**:`status=FAILED`(系统故障,worker 崩溃/超时/响应畸形,用户重试)vs `status=BLOCKED`(业务结论,存在 BLOCKING issue,用户修复)vs `status=PASSED`(无 BLOCKING)。H1 修复后,worker 响应反序列化失败不再卡 RUNNING,一律 FAILED。
+3. **事务边界(约束 8)**:`startValidation` 是 `@Transactional`(TX1:冻结快照 + 创建 RUNNING run);`runToCompletion` 自身非事务,worker 调用 + TX2 终态写入在 TX1 提交后进行,用编程式 `TransactionTemplate`(非 `@Transactional` 自调用,避免同 bean 内 `this.finalize(...)` 不走代理、TX 不生效的陷阱)。
+4. **worker 无状态/无 DB(约束 9)**:map-worker 不持久化任何东西,所有持久化由 studio-api 完成。
+5. **快照自包含(约束 7)**:`revision_snapshot.content` 存储包含 `source:{pointCloudAssetId, pointCloudSha256, srid, origin:{x,y,z}}` + features + relations 的完整规范化 JSON,worker 无需回查 DB。
+
+### Deferred 项(终审裁定,3 MEDIUM 纳入 M2-3 收尾,5 LOW 非阻塞观察)
+
+**MEDIUM(纳入 M2-3,不阻塞 M2-2 合并)**
+
+1. **M1 — traceId 透传只实现一半(约束 10)**:Java 侧 `MapWorkerClient` 正确发 `X-Trace-Id`(有单测验证),但 map-worker `/internal/validate` 端点不注入 `Request`、不读头、不记日志。约束 10"worker 端日志关联"未达成。修复:端点注入 `Request`,读 `x-trace-id` 记日志。
+2. **M2 — featureId 类型不对称(约束 11 漂移源)**:`MapWorkerResponse.java` 的 `featureId` 是 `UUID`,Python `models.py` 是 `str | None`。Java 强 UUID / Python 宽 str 不对称;worker 任何非 UUID 字符串会触发反序列化失败(H1 已拓宽为 FAILED,不再卡 RUNNING,但契约漂移源仍在)。修复:Java 侧放宽为 `String`。
+3. **M3 — TX2 自身失败 run 卡 RUNNING**:`finalizeAsFailed`/`finalizeValidationRun` 用 `txTemplate.execute`;若 TX2 提交瞬间 DB 故障,异常逃逸,run 留 `RUNNING`。FAILED 恢复路径自身可二次失败。修复:最外层 try/catch 至少记日志;M2 外加 RUNNING 超时清理 TODO。
+
+**LOW(非阻塞观察项)**
+
+4. `objectKeyFromUri` 在 `ManifestController` 与 `ManifestService` 双实现漂移(Task 8 已知未消除)。
+5. `writeSummary`/`emptySummary` 代码重复,可抽 `serializeSummary`(Task 10 已知)。
+6. GEO-103 用 `not poly.is_valid` 覆盖略大于"自交"(语义略宽,但能捕获自交)。
+7. compose `PORT=4001` env 未被 worker 使用(Dockerfile 硬编码)。
+8. `MapWorkerRequest.java` 未使用 import `java.util.List`(Task 9 已知)。
+
+### 交接契约(M2-3 固定接口)
+
+- `MapWorkerClient.validate(MapWorkerRequest) -> MapWorkerResponse` 是 studio-api 调用 map-worker 的唯一入口;`MapWorkerRequest` 含 `snapshotId`/`snapshotContent`(自洽 JSON)/`pointCloudMeta`(srid/origin/sha256/boundingBox);`MapWorkerResponse` 含 `issues`/`summary`。M2-3 扩展规则集时只改 worker 内部,不改这个契约形状(除非修 M2 的 featureId 放宽)。
+- `POST http://map-worker:4001/internal/validate` 是 map-worker 唯一端点,无鉴权(内部端点,compose 网络隔离),返回 `MapWorkerResponse` JSON。worker 无状态,可水平扩展。
+- `ManifestService.readManifest(manifestUri) -> PointCloudManifest` 是读取 manifest 包围盒(及任何 manifest 字段)的统一入口,不要在 `ValidationService` 或其他地方重新实现 MinIO 读取。
+- `ValidationService.runToCompletion(runId)` 是把 RUNNING run 推进到终态的唯一入口;`finalizeValidationRun`(PASSED/BLOCKED)与 `finalizeAsFailed`(FAILED)是两条 TX2 写入路径,不要绕过它们直接改 `ValidationRunEntity`。
+- `ValidationSummary` 契约无 `message` 字段——FAILED 的 reason 只进日志,不进 summary(约束 6),不要为加 reason 而扩展契约。
+- 三终态判定:`resp.hasBlocking()`(检查 issues 中是否有 `"BLOCKING"` 严重性)→ BLOCKED,否则 PASSED;任何异常 → FAILED。M2-3 加新规则时,严重性仍只能是 `BLOCKING`/`WARNING`,终态判定逻辑不变。
+- map-worker Python 栈:Python 3.11 + FastAPI + pydantic + shapely + pytest,venv 在 `services/map-worker/.venv/`;pydantic 字段 snake_case + `alias_generator=to_camel` 使 JSON 键 camelCase。后续规则模块遵循同一模式。
+
+## M2-3:TOPO-2xx + BIZ-3xx 校验规则 + M2-2 遗留清理
+
+**范围**:在 map-worker 已有的 INPUT/GEO 两层规则之上,追加 TOPO-2xx(拓扑,全部 BLOCKING)与 BIZ-3xx(业务安全,全部 BLOCKING)两层规则,使 M2 退出条件"通道断连、禁行冲突、坐标错误均能被阻断并精确定位"在规则层与 studio-api 边界双层落地。同时清理 M2-2 终审遗留的 3 个 MEDIUM(traceId 透传闭环、featureId 类型对称、TX2 兜底)。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md](superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md)(第 164-188 行 TOPO/BIZ 规则定义)/ [docs/superpowers/plans/2026-08-23-m2-3-topo-biz-rules.md](superpowers/plans/2026-08-23-m2-3-topo-biz-rules.md)。
+
+**提交范围**:`4500abf..40dd8cc`(9 次实现/修复提交 + 1 计划,8 任务 SDD)
+**分支**:`feat/m2-3-topo-biz-rules`(从 master `4500abf` 切出,未合并)
+
+### 产出物
+
+- **M2-2 遗留清理(Task 1, `5f47ac0`)**:
+  - **traceId 透传闭环(MEDIUM M1)**:map-worker `/internal/validate` 端点改为 `async def validate(request: Request, req: ValidateRequest)`,读 `request.headers.get("x-trace-id", "unknown")` 记日志(Java 侧 `MapWorkerClient` 早已发 `X-Trace-Id`,本任务闭环 worker 侧接收)。约束 10 全实现。
+  - **featureId 类型对称(MEDIUM M2,经裁决修订)**:V4 迁移第 59 行 `feature_id` 列是 `UUID` 类型(非计划原假设的"可空字符串")。**裁决保持 UUID 不变**(改 String 需 V5 迁移 UUID→TEXT,扩大 schema 影动面,且真实数据 feature id 全是前端 `crypto.randomUUID()` 生成的合法 UUID,放宽无收益)。改为:`MapWorkerClient.validate` 补 `catch (RestClientException e)` → `MapWorkerCallException`(Spring 6 把 Jackson 反序列化异常封装为 RestClientException,非 brief 推测的 HttpMessageNotReadableException);`MapWorkerResponse.Issue` 注释说明 featureId 必须是合法 UUID,非 UUID → Jackson 拒绝 → FAILED(有意兜底);`MapWorkerClientTest.validate_mapsMalformedBodyToCallException` 守卫测试。
+  - **TX2 兜底(MEDIUM M3)**:`ValidationService.runToCompletion` 重构为外部 try/catch + `doRunToCompletion(runId)`。外部 catch `log.error` + 重新抛出(不静默吞)。RUNNING 超时清理**不引入后台定时扫描**(Explore 实测校验是单次同步 HTTP 返回终态,run 几乎不卡 RUNNING,YAGNI),仅留 `// TODO(M2+)` 注释。
+  - 测试:`ValidationServiceTest`(TX2 回退单元测试,Mockito + Logback ListAppender)、`MapWorkerClientTest.validate_mapsMalformedBodyToCallException`、`test_api.py::test_validate_endpoint_logs_trace_id`。
+- **geometry 拓扑/相交工具(Task 2, `8dbd746`)**:`geometry.py` 新增 4 个函数:`channel_endpoints(feature)`(取首末端点)、`endpoint_distance(a, b)`(XY 距离 math.hypot)、`nearest_channel_distance(point, channels)`(shapely Point-to-LineString 距离)、`segment_intersects_zone(channel_coords, zone_ring)`(相交判定,处理闭合环去重)。复用既有 `_xy`/`points_of`。
+- **config 阈值补充(Task 3, `448fae2`)**:`config.py` 新增 `WAYPOINT_TO_CHANNEL_MAX_DISTANCE_M=3.0`、`DOCK_TO_CHANNEL_MAX_DISTANCE_M=3.0`、`CHANNEL_SPEED_LIMIT_MAX_KPH=18.0`(基于保安机器人最高 5m/s=18km/h)、`CHANNEL_SPEED_LIMIT_MIN_KPH=0.0`。复用既有 `ENDPOINT_TOLERANCE_M=0.5`(约束 2:校验与构建共用同一端点容差)。
+- **TOPO-2xx 拓扑规则(Task 4, `146a8df`)**:`rules_topology.py`(新,103 行)`run_topology_rules(features)` + 4 规则,全部 BLOCKING:
+  - **TOPO-201 端点连通性**:通道端点在 `ENDPOINT_TOLERANCE_M` 内无其他通道端点配对 → 孤立端点,锚点取该端点与最近端点中点。
+  - **TOPO-202 孤立通道**:通道两端点均不与任何其他通道相连 → 孤立通道,锚点取几何中心。
+  - **TOPO-203 任务点到通道距离**:WAYPOINT 到最近通道距离 > `WAYPOINT_TO_CHANNEL_MAX_DISTANCE_M` → 阻断,锚点取任务点坐标。
+  - **TOPO-204 停靠点到通道距离**:DOCK 到最近通道距离 > `DOCK_TO_CHANNEL_MAX_DISTANCE_M` → 阻断,锚点取停靠点坐标。
+  - **只看 features 几何,不消费 relations**(Task 4 设计说明)。10 个单测。
+- **BIZ-3xx 业务安全规则(Task 5, `ce32c4c`)**:`rules_business.py`(新)`run_business_rules(features, bbox_center)` + 4 规则,全部 BLOCKING:
+  - **BIZ-301 定位锚点存在**:至少一个 DOCK 标记 `isLocalizationAnchor`;跨对象,锚点取 `bbox_center`,`feature_id=None`。
+  - **BIZ-302 定位锚点唯一**:多锚点各报一问题。
+  - **BIZ-303 通道限速**:CHANNEL 的 `speedLimitKph` 必须 `0 < v ≤ 18`(显式排除 bool,因 Python bool 是 int 子类,`True` 会被当 1 通过)。
+  - **BIZ-304 通道不穿禁行区**:CHANNEL 与 `zoneType == "NO_GO_ZONE"` 的 ZONE 相交 → 阻断,锚点取相交段中点(shapely intersection 质心)。
+  - 11 个单测。
+- **runner 接入 + 端到端(Task 6, `16440f9` → `d255a9d`)**:`runner.py` 在 `run_geometry_rules` 之后追加 `run_topology_rules(features)` + `run_business_rules(features, _bbox_center(point_cloud_meta))`,四层校验编排(INPUT/GEO/TOPO/BIZ)。3 个端到端测试。接入后暴露三处规则过严,经裁决(Ruling 2)修复:
+  - **C1 单通道守卫**:计划干净地图用单通道期望零问题,但 Task 4 测试断言单通道→TOPO-202,矛盾。裁决:单通道构成规模为 1 的完整网络,无可孤立对象,加 `if len(channels) < 2: return []` 守卫(触及 Task 4)。真正孤立(多条通道中某条不连)仍被检出。
+  - **C2 GEO-101 Point 顶点阈值**:旧"非 ZONE≥2"使 Point 几何(DOCK/WAYPOINT,1 顶点)全部误报。按 geometry_type 分阈值(Polygon 3 / LineString 2 / Point 1),新增 `POINT_MIN_VERTICES=1`(触及 Task 3)。
+  - **C3 遗留 fixture 升级**:BIZ 接入后裸 CHANNEL(无 DOCK→BIZ-301,无 speedLimitKph→BIZ-303)被正确拦截,升级 3 runner + 1 API fixture 为合法干净地图,断言语义未改。
+  - 81 passed,0 failed。
+- **studio-api 退出条件集成测试(Task 7, `69154ed` → `40dd8cc`)**:`ValidationApiIntegrationTest` 新增 2 用例(9 → 11 @Test):
+  - **`channelDisconnectionBlockedAndAnchored`**(TOPO-201):mock worker 返回 BLOCKING issue,断言终态 BLOCKED + issue 落库 + `anchor.x=52.5`(断开处中点,非零具判别力)+ `featureId` 真实 UUID。
+  - **`noGoZoneConflictBlockedAndAnchored`**(BIZ-304):断言终态 BLOCKED + `anchor.x=1.5`(相交段中点,改非零避免退化)+ `featureId` UUID。
+  - 既有 GEO-101 用例补 `featureId.doesNotExist()`(null 不序列化)+ `anchor.x/y` 断言(0.25, 0.5)。**至此 M2 退出条件三类问题(通道断连/禁行冲突/坐标错误)均有锚点三维定位证据**。
+  - 132 passed,0 failed。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → **132 tests,0 failures,0 errors**(M2-2 的 128 + ValidationApiIntegrationTest 新增 2 + GEO-101 用例 anchor 断言增强)
+- `services/map-worker` venv pytest → **81 tests,0 failures**(M2-2 的 48 + geometry 工具 + TOPO 10 + BIZ 11 + runner 端到端;含 1 个预存 `StarletteDeprecationWarning`,非本任务引入,留作既有技术债)
+
+### M2 退出条件核对(蓝图第 10.2 节)
+
+| 退出条件 | 规则层(map-worker pytest) | studio-api 边界(集成测试) | 状态 |
+|---|---|---|---|
+| 通道断连阻断+精确定位 | TOPO-201/202 单测(Task 4) | `channelDisconnectionBlockedAndAnchored`(anchor 52.5,0,0) | ✅ |
+| 禁行冲突阻断+精确定位 | BIZ-304 单测(Task 5) | `noGoZoneConflictBlockedAndAnchored`(anchor 1.5,2.5,0) | ✅ |
+| 坐标错误阻断+精确定位 | INPUT-0xx/GEO-1xx 单测(M2-2) | `validationBlocksWhenWorkerReturnsBlockingIssue`(anchor 0.25,0.5,0) | ✅ |
+
+### 核心不变量保持
+
+1. **端点容差单一常量(约束 2)**:TOPO-201 复用 `config.ENDPOINT_TOLERANCE_M`(0.5m),与 M2-5 的 `stitching.py` 共用同一判据,规则函数内无硬编码阈值。
+2. **规则阈值全部可配置(约束 4)**:距离/限速阈值集中在 `config.py`,经 `os.environ.get` 可覆盖;仅 `POINT_MIN_VERTICES=1` 硬编码(几何定义性常量,Point 恒 1 顶点)。
+3. **两种 FAILED 语义(约束 8)**:TOPO/BIZ 全部 BLOCKING → worker 正常返回 → 终态 BLOCKED;worker 异常 → FAILED(既有覆盖)。无混淆。
+4. **worker 无状态不连库(约束 9)**:TOPO/BIZ 规则输入全部来自 `snapshot_content`(解析的 features)+ `point_cloud_meta`(bbox_center),无持久化或回查 studio-api。
+5. **规则集版本 `2026.1` 不变(约束 5)**:M2-3 是同一规则集内的规则补全,不升级版本。
+6. **featureId 保持 UUID 类型(裁决 1)**:不放宽为 String(V4 迁移列是 UUID);非 UUID → Jackson 拒绝 → FAILED 是有意兜底,已显式 catch 转译。
+
+### Deferred 项(终审裁定,不阻塞 M2-3)
+
+1. **map-worker 测试 `StarletteDeprecationWarning`**(预存,非本任务引入):FastAPI TestClient 用 httpx 弃用,修复需升级 starlette/httpx2,超 M2-3 范围。留作既有技术债。
+2. **ValidationApiIntegrationTest 两新用例结构同构**:可抽 `assertBlockedAndAnchored(code, featureId, anchorX, anchorY, anchorZ, category)` helper。仅 2 用例尚可接受,若 M2-4 前端校验面板再加同模式用例再抽(YAGNI)。
+3. **RUNNING 超时清理未引入**:校验是单次同步 HTTP 返回终态,run 几乎不卡 RUNNING;`runToCompletion` 外部 catch 已兜底二次失败。后台定时扫描留 TODO(M2+)。
+
+### 交接契约(M2-4/M2-5 固定接口)
+
+- `run_validation(snapshot_content, point_cloud_meta) -> ValidateResponse` 是 map-worker 校验唯一入口;四层规则(INPUT/GEO/TOPO/BIZ)顺序拼接 issues,`by_layer` 自动累加。M2-4 前端读 `ValidateResponse.issues` + `summary`,不改规则逻辑。
+- TOPO/BIZ 规则产出全部是 `BLOCKING`,严重性只能是 `BLOCKING`/`WARNING`;终态判定(`resp.hasBlocking()` → BLOCKED)不变。
+- **TOPO-201 端点容差 `ENDPOINT_TOLERANCE_M=0.5` 与 M2-5 `stitching.py` 共用同一常量**——M2-5 缝合通道端点时必须用同一判据,不得另写阈值(否则校验通过的端点缝合会断连)。
+- `geometry.py` 的 `channel_endpoints`/`segment_intersects_zone` 等工具可被 M2-5 缝合逻辑复用,不重写。
+- 锚点坐标:`Issue.anchor` 是 `tuple[float,float,float]`(XY 投影坐标),经 runner `_to_model` → `IssueAnchor{x,y,z}` → studio-api `ValidationIssueEntity.anchorX/Y/Z` 三列 → GET /issues 响应嵌套 `{x,y,z}`。三维坐标全程不丢精度。
+- `POINT_MIN_VERTICES=1` 硬编码(不进 `os.environ.get`):Point 几何恒 1 顶点是定义性常量,非可调阈值。若后续需配置统一走 config 模式再改。
+
+## M2-4:前端 validation-panel + 问题三维定位 + 修复—复检闭环
+
+**范围**:实现前端 `validation-panel` 模块,打通"提交校验 → 列出问题 → 点击定位 → 修复 → 复检"完整反馈回路。这是 M2 退出条件(spec 第 358 行"点击问题相机飞到锚点;修复—复检闭环的真实 e2e")的前端落地。后端校验闭环(M2-2/M2-3)已就绪,本片纯前端新增。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-24-m2-4-validation-panel-design.md](superpowers/specs/2026-08-24-m2-4-validation-panel-design.md) / [docs/superpowers/plans/2026-08-24-m2-4-validation-panel.md](superpowers/plans/2026-08-24-m2-4-validation-panel.md)。
+
+**提交范围**:`b851d9e..8109bbf`(8 次提交:7 任务 + 1 全分支审查 MEDIUM 修复,7 任务 SDD)
+**分支**:`feat/m2-4-validation-panel`(从 master `b851d9e` 计划基线切出,未合并)
+
+### 产出物
+
+- **validationApi 纯函数封装(Task 1, `af4456d`)**:`api-client/validationApi.ts` 三个函数 `triggerValidation`/`getValidationRun`/`listValidationIssues`,照 revisionApi 范式(纯函数接 ApiClient,返回 contracts 类型)。3 单测。
+- **相机桥接(Task 2, `ba22460`)**:`scene-renderer/useCameraCommandStore.ts`(Zustand store:`{focusTarget, focusOn, clear}`)+ `cameraControls.ts` 新增 `computeAnchorFocusView(anchor)`(单点取景,复用 computeTrajectoryFocusView)。4+3 单测。解耦 validation-panel 与 SceneCanvas 两个兄弟组件(仿 toolStore 范式)。
+- **SceneCanvas 订阅桥接(Task 3, `1762e33`)**:SceneCanvas 新增 `applyViewRef`(主 useEffect 内赋值、cleanup 清空)+ 独立 useEffect 订阅 `cameraCommandStore.focusTarget`(变化时 applyView + selectFeature(featureId 非空才调) + clear)。无单测(jsdom 无 WebGL,靠 e2e 覆盖,符合既有约定)。
+- **TanStack Query hooks(Task 4, `fa9faed`)**:`useTriggerValidation`(useMutation 包装 triggerValidation)+ `useValidationIssues`(useQuery,enabled by runId)。4 单测。后端校验同步返回终态,不需轮询——一次 useMutation 即得结果。
+- **IssueRow + ValidationPanel(Task 5, `1c5698b`)**:`IssueRow.tsx`(单条问题行,点击 focusOn)+ `ValidationPanel.tsx`(右侧浮动面板:状态徽章+阻塞/警告计数+问题列表+提交/复检按钮+三终态渲染)。6 单测。
+- **App 挂载 + 收口修复(Task 6, `7dc4d2d`)**:App.tsx 挂载 `<ValidationPanel>`(manifest? 分支内 SceneCanvas 与 FeatureInspectorPanel 之间)+ ValidationPanel 收口:问题列表 severity 排序(spec 第 120 行)、FAILED 按钮文案"重试"(spec 第 118 行)、featureId null 点击测试(spec 第 129 行)。净增 2 用例(273→275)。
+- **e2e 退出门槛(Task 7, `947448c`)**:`e2e/validation-flow.spec.ts` 真实后端闭环:注入通道断连(TOPO-201)→ 校验 BLOCKED → 列表显示 TOPO-201 → 点击 → 相机飞锚点(调试钩子 `window.__cameraFocusTarget` 断言)→ 删除修复 → 复检 PASSED。SceneCanvas +3 行调试钩子。实现者校准了夹具坐标系(加 DOCK 满足 BIZ-301 门禁)并正确利用 Task 3 的 selectFeature 联动(点击问题自动选中对象弹表单,删除步骤跳过手动"选择")。e2e 1 passed 26.2s。
+- **全分支审查 MEDIUM 修复(`8109bbf`)**:广审发现 mutation/query 网络错误(`trigger.isError`/`issuesQuery.isError`)无 UI 反馈(per-task 评审结构性盲区)。补 2 处 alert,复用既有 `describeApiError`(ApiClientError→中文提示)范式。+1 单测(276)。
+
+### 测试结果
+
+- `npm test`(vitest)→ **276 tests,0 failures**(M1 的既有用例 + M2-4 新增 validationApi 3 + cameraControls 3 + useCameraCommandStore 4 + hooks 4 + ValidationPanel 8)
+- `npm run typecheck` → 通过
+- `npx playwright test -- e2e/validation-flow.spec.ts` → **1 passed**(26.2s,真实后端 studio-api+map-worker+MinIO+asset-worker 闭环)
+
+### M2-4 退出条件核对(spec 第 358 行)
+
+| 退出条件 | 验证 | 状态 |
+|---|---|---|
+| 点击问题相机飞到锚点 | e2e:点击 TOPO-201 → `window.__cameraFocusTarget` 被写入(applyView 之后) | ✅ |
+| 修复—复检闭环的真实 e2e | e2e:删除违规通道 → 点"复检" → 断言"通过"(PASSED) | ✅ |
+
+### 核心不变量保持
+
+1. **validation-panel 只读不改判定(CLAUDE.md 模块边界)**:只展示问题、定位跳转、发起复检请求,不本地修改通过/失败结论(终态由后端 map-worker 产出)。
+2. **token 不入持久存储**:ApiClient 在 hook 内 transient 构造(`new ApiClient({token})`),与 useManifest 范式一致。
+3. **相机桥解耦(D2)**:validation-panel 与 SceneCanvas 经 `useCameraCommandStore` 单向通信(IssueRow 生产命令、SceneCanvas 消费),不穿 App 透传。
+4. **瞬切无新动画(D3)**:复用既有 applyView,无 RAF 插值循环。
+5. **不做持久 3D 问题标记(D4)**:SceneCanvas 只消费相机命令,不读 issues 数据(YAGNI)。
+6. **featureId null 时只飞 anchor(D5)**:`issue.featureId ?? null` 兜底,selectFeature 仅 featureId 非空调。
+
+### Deferred 项(全分支审查裁定,不阻塞 M2-4)
+
+1. **IssueRow 键盘不可达(Task 5 评审 LOW)**:`<li>` 挂 onClick 无 role/tabIndex/onKeyDown。退出门槛未强制键盘可达性,留待后续可访问性收口。非阻塞。
+2. **相机断言仅 truthy 未验坐标(Task 7 评审 MEDIUM)**:e2e 用 `window.__cameraFocusTarget` truthy 断言,未验证坐标值。spec 第 138 行本身是"或场景相机状态"弱断言;几何正确性由 `computeAnchorFocusView` 单测分层保证。非阻塞。
+3. **生产环境遗留 `window.__cameraFocusTarget` 调试钩子(全分支审查 LOW)**:与既有 `window.__zoomDebug` 同模式,建议后续统一 `window.__hdmapDebug` 命名空间收口,不在本分支强制。
+
+### 交接契约(M2-5/M2-6 固定接口)
+
+- `useCameraCommandStore` 的"外部命令 → applyView"桥接模式可被 M2-5/M2-6 复用(如构建错误定位)。
+- `ValidationPanel` 的 `currentRunId` 在 M2-6 构建 UI 中复用(构建要求 PASSED run)。
+- `validationApi.ts` 三函数是前端访问校验数据的唯一入口;M2-6 PackageModule 若需前端展示构建状态,照此范式扩展 `packageApi.ts`。
+
+## M2-5:Lanelet2 拓扑缝合 + .osm 生成 + 回读验证 + MinIO 上传 + 构建端点
+
+**提交范围**: `f1c72d4..`(7 任务 SDD)
+**分支**: `feat/m2-5-stitching-osm-build`
+**规格**: [ADR-0001](adr/0001-lanelet2-mapping-vertical-slice.md) 证实"相邻 lanelet 连通性按共享 node id 判定,不认坐标数值"——本片把该结论落地为代码。
+
+### 产出物
+
+- **拓扑缝合算法 `stitching.py`(Task 2)**:收集全部 CHANNEL 端点 → 空间聚类(两端点距离 ≤ 容差归一簇)→ 每簇分配一个 node id(坐标取簇内均值)→ 中间顶点各自独立 node。ID 三段不重叠(node 1起 / way 1001起 / lanelet 5001起)。`tolerance=0` 视为关闭缝合(每点独立成簇),即使坐标完全相同也不合并——这是 ADR 反证 T5 要求的语义。
+- **手写 .osm 生成 `osm_writer.py`(Task 3)**:不依赖 lanelet2 库(spec 裁决 R2),用 `xml.etree.ElementTree` 生成 node/way/relation。lanelet 的 left/right bound 是 way,通过 relation type="lanelet" 的 member role="left"/"right" 引用。BOTH 方向互指 adjacentLeft。turn_direction 标签满足 LL2-404。
+- **回读验证 `verifier.py`(Task 4)**:lanelet2.io.load 加载临时 .osm 文件后做 LL2-4xx 检查。LL2-401 加载无错;LL2-402 缝合后拓扑连通(共享 node);LL2-403/404 Autoware 强制元素静态检查。
+- **sha256 + MinIO 上传 `packaging.py`(Task 5)**:`compute_sha256`(UTF-8 字节,64 位小写十六进制)+ `upload_osm`(MinIO put_object,返回 `s3://{bucket}/{runId}/{snapId}.osm`)。
+- **构建编排 `runner.py` + `/internal/build` 端点(Task 6)**:`run_build(snapshot_content, point_cloud_meta, validation_run_id, snapshot_id)` 串联 parse→stitch→write→verify→upload。verify 非空(issues)时早退不上传。
+- **compose 环境变量 + lanelet2 bucket + e2e(Task 7)**:map-worker service 追加 MinIO 环境变量;复用既有 `minio-init` service 追加 `lanelet2` bucket;真实 compose e2e 连通夹具产出 .osm 并上传 MinIO。
+
+### 缝合算法(ADR-0001 落地)
+
+ADR-0001 用真实 LIO-SAM 点云 + 官方 lanelet2 库实测证实:相邻 lanelet 的连通性判定严格按"共享 node id",不认坐标数值是否相同。`SemanticFeature.geometry` 是 GeoJSON,每个对象独立存坐标数组,跨对象没有共享点概念。`stitching.py` 在生成 .osm 前对所有 CHANNEL 端点做拓扑缝合(容差范围内端点合并为同一 node),否则视觉上相连的通道在 Autoware 眼里是断开的。
+
+### 回读验证与反证结果(ADR 5 测试 T1-T5)
+
+`verifier_test.py` 覆盖 ADR-0001 的 5 个测试:
+- T1 相同端点不同通道共享同一节点(缝合合并)
+- T2 端点距离超过容差为不同节点(不缝合)
+- T3 三通道端点汇聚一点为一个节点
+- T4 缝合节点坐标取簇内均值
+- **T5 反证:关缝合(tolerance=0.0)端点不共享** → A 尾/B 首坐标一致但独立 node → lanelet2 加载后无共享 point → LL2-402 触发。此反证证明缝合算法确实通过"共享 node"而非"坐标相等"建立连通性。
+
+### R6 LL2-402 降级决策(零宽 lanelet 路由图限制)
+
+brief 原文用 `RoutingGraph.shortestPath` 检查连通性,但 MVP 的零宽 lanelet(left=right 同 node 序列)无法在 lanelet2 路由图中建立 following 关系(`shortestPath` 恒返回 None)。故 LL2-402 改为 node 级共享检查:缝合后端点簇共享同一 node id → .osm 中共享 node → lanelet2 加载后共享 point;关缝合则各端点独立 node → 无共享 point → LL2-402 触发。
+
+> **架构决策记录**:详见 [ADR-0002](adr/0002-ll2-402-node-level-connectivity-check.md)。降级代价(路由层方向性/traffic_rules 漏检)与升级路径(osm_writer 产出有宽度 lanelet 时回退 `RoutingGraph.shortestPath`)见该 ADR。
+
+### regulatory_element 裁决(LL2-403)
+
+verifier `_check_autoware_elements` 检查 osm_xml 含 `type="regulatory_element"`(LL2-403)和 `turn_direction`(LL2-404)。osm_writer 是 .osm 唯一生产者,故在 lanelet relation 之后追加最小 regulatory_element relation(id 9001,避开三段)。
+
+实现中发现的关键约束(经 lanelet2 API 逆向验证):
+1. lanelet2.io.load 对 regulatory_element 格式要求严格——subtype 必须是已注册规则(traffic_light/traffic_sign/right_of_way 等),未知 subtype 或无 subtype 均加载失败(LL2-401)。
+2. member role 必须是 `refers`(不是 `traffic_light`),member type 必须是 `way`(不是 `relation`),否则 lanelet2.io.load 报 "unsupported type" / "No traffic light defined"。
+3. verifier 的 LL2-403 检查 needle 是连续子串 `type="regulatory_element"`,但标准 .osm 的 `<tag k="type" v="regulatory_element"/>` 不含该连续子串(`type` 在 `k="type"` 值中,后跟 ` v=`,不是 `="regulatory_element"`)。故在 relation 元素上加 `type="regulatory_element"` XML 属性(lanelet2.io.load 通过 tag 识别类型,忽略 relation XML 属性,不影响加载)。
+4. 仅在有 lanelet 时生成 regulatory_element;空地图(无 lanelet)不生成,空地图本就缺强制元素,LL2-403 理应触发(runner_test 失败分支据此测早退逻辑)。
+
+### runner_test monkeypatch 移除(Task 7)
+
+Task 6 的 runner_test 用 monkeypatch verify_osm 隔离编排逻辑,因 osm_writer 不生成 regulatory_element → LL2-403 恒触发。Task 7 补 regulatory_element 后:
+- **成功分支**:移除 verify_osm monkeypatch,改真实 verify_osm(连通夹具→缝合→regulatory_element 补→issues 空→上传)。upload_osm 的 MinIO stub 保留(I/O 隔离)。
+- **失败分支**:移除 verify_osm monkeypatch,改用真实 verify_osm + 空 features 夹具(无 lanelet → 不生成 regulatory_element → 真实 LL2-403 触发 → 早退不上传)。裁决说明:`run_build` 用默认容差(0.5m),真实 LL2-402 要求"端点空间一致但不缝合"(需 tolerance=0),默认容差下缝合必共享 node,无法用合法非空几何真实触发 LL2-402;LL2-402 判定本身由 verifier_test T5 反证覆盖(直接调 `stitch_channels(tolerance=0.0)`)。
+
+### 测试结果
+
+- **单元测试**(容器内 `map-worker-m2-5-test:latest` 镜像 + 临时装 pytest/httpx):`python -m pytest app/ -v` → **18 passed**(stitching 7 含 T1-T5 反证、osm_writer 4 含 regulatory_element、verifier 4 含 LL2-401/402、packaging 2、runner 2)。
+- **compose e2e**(真实 `docker compose up -d --build map-worker minio minio-init`):POST `/internal/build` 连通夹具 → HTTP 200,`osmObjectKey: "s3://lanelet2/run-e2e/snap-e2e.osm"`、`lanelet2Sha256`(64位)、`issues: []`;`docker exec minio mc cat local/lanelet2/run-e2e/snap-e2e.osm` 输出完整 .osm XML(含 regulatory_element relation)。
+- **R5 完整 docker build 验证**:`docker compose up -d --build map-worker` BUILD SUCCESS(多阶段构建,layer 缓存命中,镜像构建通过)。
+
+### bucket 初始化选型
+
+复用既有 `minio-init` service(M0-5 引入),在其 entrypoint 追加 `mc mb --ignore-existing local/${MINIO_LANELET2_BUCKET:-lanelet2}`。未改动 packaging.py(避免重评审 Task 5)。
+
+### 交接契约(M2-6 固定接口)
+
+- `run_build(snapshot_content, point_cloud_meta, validation_run_id, snapshot_id)` 返回 `{osm_object_key, lanelet2_sha256, issues}`;issues 非空=LL2-4xx 失败不产出 .osm。M2-6 PackageModule 持久化此返回值,不得绕过 run_build 自行拼装 .osm。
+- `s3://lanelet2/{validationRunId}/{snapshotId}.osm` 是 .osm 在 MinIO 的稳定 object key 约定。
+- `MINIO_LANELET2_BUCKET=lanelet2` 是 compose env 固定值;MinIO Python 客户端 `Minio(endpoint)` 不接受 scheme(`http://`),compose env 用 `minio:9000`(无 scheme),与 config.py 默认值一致,勿改为带 scheme。
+- osm_writer 的 regulatory_element 是最小合规条目(member type="way" role="refers" + subtype="traffic_light" + relation type XML 属性),lanelet2.io.load 能成功加载;后续若要生成真实 traffic_light 数据(引用灯柱 way),在此 relation 上扩展 member,勿改 verifier。
+- LL2-403 的检查 needle 是连续子串 `type="regulatory_element"`,osm_writer 通过 relation XML 属性满足;若后续重构 osm_writer 输出格式,须确保 osm_xml 仍含该连续子串。
+
+## M2-6:studio-api PackageModule(构建触发 + 哈希链闭环)
+
+**提交范围**: `020fe9e..57b1b4c`(5 任务 SDD,Task 1-5)
+**分支**: `m2-6-package-module`
+**规格**: [docs/superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md](superpowers/specs/2026-08-23-m2-quality-lanelet2-design.md) 第 5 节(PackageModule)+ 第 7 节(子阶段 M2-6)。
+
+### 交付内容
+
+- **openapi 契约**:`MapPackage`/`MapPackageIssue` schema,`POST /validation-runs/{id}/build`、`GET /validation-runs/{id}/package` 两个端点,`ErrorCode` 追加 `MAP_PACKAGE_NOT_FOUND`(复用既有 `VALIDATION_NOT_PASSED`)。
+- **数据模型**:`V5__package_module.sql` 建 `map_package` 表,`validation_run_id` 唯一索引承载幂等语义。
+- **MapWorkerClient 扩展**:`build(BuildRequest) -> BuildResponse`,与既有 `validate()` 同构(traceId 透传 + 三层异常转译)。`BuildRequest`/`BuildResponse` 独立定义,不复用 `MapWorkerRequest`/`MapWorkerResponse` 内部 record。
+- **PackageService**:平行于 `ValidationService`,独立读快照/资产/manifest,不产生模块依赖。单方法单事务,幂等检查(已有记录直接返回)+ 调 map-worker + 落库(READY/FAILED 两态)。
+- **PackageController**:角色矩阵与 ValidationModule 一致(写 MAP_EDITOR,读开放四角色)。
+
+### 关键设计决策
+
+- **构建是独立端点,非校验通过后自动触发**:`MAP_EDITOR` 主动调 `POST .../build`,与校验解耦。
+- **status 只有 READY/FAILED 两态**:map-worker 系统故障(不可达/超时/5xx)不落库,直接向上抛异常(500),允许调用方重试;幂等检查天然覆盖重试场景。
+- **范围裁剪到未签名候选包**:`signature`/`approved_by`/`approved_at` 留给 M3 用 `ALTER TABLE` 追加。
+- **自研路径规划算法消费既有 `revision_snapshot.content`**:M2-6 不新增独立 JSON 产出,构建与自研算法读的是同一份快照,避免哈希链断裂风险。
+
+### 测试结果
+
+`mvn test` 全量通过:**150 tests, 0 failures, 0 errors, 0 skipped**。含 PackageModule 新增测试:
+
+- `MapWorkerClientTest`(总 9 例,其中 build 相关 4 例,其余为既有 validate 用例)
+- `MapPackageRepositoryTest`(2 例)
+- `PackageServiceTest`(3 例)
+- `PackageApiIntegrationTest`(8 例,覆盖 READY/FAILED/幂等/非 PASSED 拒绝/404/角色矩阵/系统故障不落库允许重试)
+
+**收尾修正(Task 6)**:全量回归暴露 `FlywayMigrationTest.v4CreatesValidationTables` 的过时护栏——该测试自 M2-1 起断言 `map_package` 表"不应存在"(因当时推迟到 M2-6),V5 迁移落地后该断言失效。本次移除 `.doesNotContain("map_package")` 并更新注释,测试核心意图(验证 V4 三张校验表存在)不变。Task 1-5 各自的 `-Dtest=` 子集测试均通过,但此前未跑全量,导致此回归漏网至 Task 6。
+
+### 交接契约(M3 固定接口)
+
+- `map_package.status=READY` 且 `osm_object_key`/`lanelet2_sha256` 非空,是 M3 审批流程"可被批准"候选包的充分必要前提;M3 不应绕过本模块自行拼装候选包记录。
+- M3 追加签名/审批字段用 `ALTER TABLE map_package ADD COLUMN ...`,新列可空,不影响已有 READY/FAILED 行。
+
+## M3-A:审批闭环(质量摘要 + Ed25519 签名 + 会话状态机)
+
+**范围**:M3 的前半段——APP 审批闭环在 studio-api 内的落地。交付两个审批端点(GET 质量摘要 / POST 批准-拒绝同一端点,拒绝经请求体 `{"decision":"REJECTED","reason":"..."}` 表达)、`map_approval` 追加式决议表、会话状态机补齐四个推进点、Ed25519 签名机制与密钥管理。**不包含** M3-B 的 release-agent、GatewayModule、发布回滚、Autoware 加载回执、`autowareCompatibility` 字段与 `schemaVersion` 1.1。
+
+设计规格与实施计划:[docs/superpowers/specs/2026-08-24-m3-a-approval-module-design.md](superpowers/specs/2026-08-24-m3-a-approval-module-design.md) / [docs/superpowers/plans/2026-08-24-m3-a-approval-module.md](superpowers/plans/2026-08-24-m3-a-approval-module.md)。
+
+**提交范围**:`f44808c..aeb5dba`(13 次提交:2 计划/规格 + 7 任务实现 + 3 review 修复 + 1 哈希链断言强化,8 任务 SDD)
+**分支**:`m3-a-approval-module`(从 `m1-2-feature-module` 的 M2-6 收尾点 `bb0457d` 切出,未合并)
+
+### 产出物
+
+- **契约 + V6 迁移(Task 1, `039a2b4` + review `1ff440d`)**:openapi 契约新增 `ApprovalDecision`/`ApprovalSummary` schema 与两个端点(`GET /api/v1/map-packages/{mapPackageId}/approval-summary`、`POST /api/v1/map-packages/{mapPackageId}/approval`;批准与拒绝走同一 POST 端点,拒绝经请求体 `{"decision":"REJECTED","reason":"..."}` 表达,无独立 `/reject` 端点);`ErrorCode` 追加 `APPROVAL_NOT_ALLOWED`/`APPROVAL_REASON_REQUIRED`/`SIGNING_KEY_UNAVAILABLE`(复用既有 `VALIDATION_NOT_PASSED` 与 `MAP_PACKAGE_NOT_FOUND`)。`V6__approval_module.sql` 建 `map_approval` 追加式决议表(改判不删除旧行,置 `superseded=true` + 插新行;部分唯一索引 + CHECK 约束承担并发与状态合法)。review 补 CHECK 约束 APPROVED 分支测试、收窄断言。
+- **SigningKeyProvider(Task 2, `49d4916`)**:从 Spring 配置 `hdmap.signing.private-key`/`public-key`/`key-id` 加载 Ed25519 密钥对(PKCS#8 私钥 + X.509 公钥,base64)。未配置时应用照常启动(仅 WARN 日志),审批请求返回 `SIGNING_KEY_UNAVAILABLE`;`keyId` 默认 `dev`。
+- **ManifestSigner(Task 3, `d6bf8ae` + review `8023bdf`)**:确定性序列化(`ObjectMapper` copy + `ORDER_MAP_ENTRIES_BY_KEYS` 递归排序,与 `SnapshotSerializer` 同范式)+ Ed25519 私钥签名。`SignedManifest(manifestJson, signature, keyId)` record 是签名产出的稳定形状,Task 6 消费。review 把测试 ObjectMapper 对齐生产日期格式(`WRITE_DATES_AS_TIMESTAMPS=false`),消除日期序列化在测试与生产间的不一致。
+- **ApprovalEntity + Repository(Task 4, `67be6a9`)**:映射 `map_approval` 表,`Persistable<UUID>` 双构造器模式(与既有实体一致);`ApprovalRepository` 两个方法(`findByMapPackageIdAndSupersededFalse`/`findByMapPackageIdOrderByDecidedAtDesc`,均按 `mapPackageId` 寻址)在 Task 6/7 按同名调用。`ApprovalRepositoryTest` 验证追加式语义与唯一索引并发拦截。
+- **会话状态机四个推进点(Task 5, `cbcf5bb`)**:补齐 `EDITING → VALIDATING`(校验触发,既有)、`VALIDATING → EDITING`(校验 BLOCKED/FAILED 回退,新增)、`VALIDATING → READY_FOR_APPROVAL`(`PackageService.build` 成功后推进,新增)、`READY_FOR_APPROVAL → APPROVED`(审批通过推进,新增)。D-FSM-1~4 不变量全部覆盖。`SessionStateMachineTest` 约 34 例覆盖合法转移与非法转移拒绝。`PackageService.getById` 暴露给 Task 6 消费。
+- **ApprovalService(Task 6, `3a9f271` + review `6362b85`)**:门禁(会话状态必须 `READY_FOR_APPROVAL`、必须有 `READY` 候选包、仅 `DEPLOYMENT_MANAGER` 可审批)→ `buildManifest`(从 `map_package` 行读取哈希链:`pointCloudSha256` == 资产 sha256、`lanelet2Sha256`、`robotModel`、`coordinateReference`,**不从快照自报**)→ `ManifestSigner.sign` → 单事务原子落库(`map_approval` 插 APPROVED 行带签名 + 会话推进 `APPROVED`)。改判不删除旧行(置 `superseded=true` + 插新行)。签名失败/DB 故障事务回滚,不落半条"已批准但未签名"记录(`decide_doesNotPersist_whenSigningFails` 守卫)。`ApprovalServiceTest` 13 例覆盖门禁/决议/改判/并发(含 `decide_recoversFromConcurrentInsertAndReturnsExistingDecision` 守卫并发恢复路径)。review 删除冗余 `getRevisionEntityOrThrow`,复用 `getRevisionOrThrow`。
+- **ApprovalController + 端到端集成测试(Task 7, `844f2bb` + review `aeb5dba`)**:两个端点接线(`GET /api/v1/map-packages/{mapPackageId}/approval-summary`、`POST /api/v1/map-packages/{mapPackageId}/approval`),`@PreAuthorize` 角色矩阵(GET summary 限 `DEPLOYMENT_MANAGER`/`SYSTEM_WORKER`;POST approval 仅 `DEPLOYMENT_MANAGER`)。`ApprovalApiIntegrationTest` 9 例覆盖两端点 happy path、权限边界、改判、已决议拒绝、密钥未配置拒绝、签名验签通过。review 把哈希链贯通断言从"存在性"强化为精确相等(`pointCloudSha256 == 资产 sha256` 逐字段断言)。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → **199 tests,0 failures,0 errors,0 skipped**(M2-6 收尾 150 + M3-A 新增:FlywayMigration +2、SigningKeyProviderTest、ManifestSignerTest、ApprovalRepositoryTest、SessionStateMachineTest ~34、ApprovalServiceTest 13、ApprovalApiIntegrationTest 9)
+- BUILD SUCCESS,无 M2 既有测试回归(会话状态机推进未影响 M2 既有护栏断言)
+
+### M3-A 退出条件核对(spec 第 10 节六条)
+
+| # | 退出条件 | 达成情况 | 证明 |
+|---|---|---|---|
+| 1 | APP 能读质量摘要、批准/拒绝、批准时拿到 Ed25519 已签名授权 | ✅ | Task 7 两端点 + `ApprovalApiIntegrationTest` happy path 断言响应含 `signature`/`signingKeyId` 且 `ManifestSigner` 验签通过 |
+| 2 | 会话状态机贯通 `EDITING → VALIDATING → READY_FOR_APPROVAL → APPROVED`,含 `VALIDATING → EDITING` 回退 | ✅ | Task 5 四个推进点 + `SessionStateMachineTest` ~34 例覆盖合法转移与非法转移拒绝 |
+| 3 | 签名覆盖完整哈希链,篡改任一环验签失败 | ✅ | Task 6 `buildManifest` 从 `map_package` 行读取哈希链(不从快照自报)+ Task 7 review 断言强化为精确相等(`pointCloudSha256 == 资产 sha256`) |
+| 4 | 权限边界:仅 `DEPLOYMENT_MANAGER` 可审批;摘要不对编辑角色开放 | ✅ | Task 7 `@PreAuthorize` 矩阵 + `ApprovalApiIntegrationTest` 权限边界用例(MAP_EDITOR 读 summary 403、SYSTEM_WORKER 读 summary 200 但 POST approve 403) |
+| 5 | 拒绝后可直接改判,无需重跑 validate/build | ✅ | Task 6 追加式决议(置 `superseded=true` + 插新行)+ `ApprovalServiceTest` 改判用例 + `ApprovalRepositoryTest` 索引并发 |
+| 6 | 全量测试绿 | ✅ | 199 tests,0 failures,0 errors |
+
+### 核心不变量保持
+
+1. **哈希链可追溯(约束 1)**:`map_approval.manifest_json` 含 `pointCloudSha256`(== 资产 sha256)/`lanelet2Sha256`/`robotModel`/`coordinateReference`,数据来源是 `map_package` 行而非快照自报;Task 7 review 强化断言为精确相等。
+2. **追加式决议日志(约束 4)**:改判不删除旧行,`superseded=true` + 插新行;部分唯一索引 + CHECK 约束承担并发与状态合法。
+3. **签名失败事务边界(约束 5)**:`ApprovalService.decide` 单事务原子落库,签名失败/DB 故障回滚,不落"已批准但未签名"半条记录。
+4. **会话状态机不回退到草稿(约束 6)**:拒绝不回退会话状态(仍 `READY_FOR_APPROVAL`,可改判);`VALIDATING → EDITING` 仅校验 BLOCKED/FAILED 时回退。
+5. **权限边界(CLAUDE.md 后端模块边界)**:审批仅 `DEPLOYMENT_MANAGER`,摘要对编辑角色不开放。
+
+### Deferred 项 / M3-B 待做(交接)
+
+M3-A 仅交付 studio-api 内的审批闭环,**不包含**以下 M3-B 范围(spec 第 11 节交接面):
+
+1. **release-agent**:独立服务/容器,验签 `map_approval` 生效行的已签名授权后安装地图包到机器人。需消费 `hdmap.signing.public-key`(M3-A 已配置项)。
+2. **GatewayModule + `RobotGatewayAdapter`**:`deployment_job` 表、`GET /deployment-jobs/{id}`、`POST /gateway/deployment-receipts`、`FakeGatewayAdapter`(可注入成功/加载失败/超时三种回执)。
+3. **发布与自动回滚**:基于 `map_session.status` 的 `APPROVED → DEPLOYING` 迁移与失败自动回滚路径。
+4. **Autoware 加载回执**:机器人端加载结果回传。
+5. **`autowareCompatibility` 字段与 `schemaVersion` "1.1"**:manifest schema 版本升级。
+
+### 交接契约(M3-B 固定接口)
+
+- `map_approval` 生效行(`status=APPROVED`、`superseded=false`)的 `manifest_json`/`signature`/`signing_key_id` 三字段是 M3-B release-agent 验签并安装的输入;签名算法 Ed25519,公钥在 `hdmap.signing.public-key` 配置项。
+- 会话状态 `APPROVED` 是 `DEPLOYING` 迁移的前置状态(Task 5 已落地转移)。
+- manifest 的 `robotModel`/`coordinateReference` 字段是安装目标与坐标基准校验的输入(M3-B release-agent 用)。
+- 签名密钥配置见 [README.md "审批签名密钥(M3-A)"](../README.md)与 [docs/runbooks/signing-key-generation.md](runbooks/signing-key-generation.md)。
+
+## M3-B:发布与机器人交付(deployment_job 工单 + release-agent + 回执回传)
+
+**范围**:M3 的后半段——发布闭环落地。双服务设计:`studio-api` 的 `GatewayModule`(deployment_job 工单状态机 + 回执幂等 + 超时兜底)与独立 `release-agent` 服务(验签 + 哈希校验 + 原子安装 + 调网关 + 失败回滚 + 回传回执)。真实 ROS 1 / Autoware 加载协议未定义,用 `FakeGatewayAdapter` 占位(成功/加载失败/超时三种回执)。
+
+### 产出物
+
+- **契约扩展**(`832d6b6`):OpenAPI 新增 `DeploymentJob`/`DeploymentJobStatus`/`DeploymentResult`/`CreateDeploymentJobRequest`/`DeploymentReceiptRequest`/`DeploymentTriggerRequest` 六 schema + 三端点路径(`/deployment-jobs` POST/GET、`/gateway/deployment-receipts` POST)+ 三个 ErrorCode(`DEPLOYMENT_NOT_ALLOWED`/`DEPLOYMENT_JOB_NOT_FOUND`/`DEPLOYMENT_ALREADY_FINALIZED`)。`MapPackageManifest` 新增 `autowareCompatibility` 字段(schemaVersion 升 1.1,纳入签名范围)。
+- **V7 迁移**(`832d6b6`):`deployment_job` 表,CHECK 约束用 `IS NOT DISTINCT FROM`(修 PG 三值逻辑 NULL 漏过),`uk_deployment_job_map_package` 唯一索引(一包一工单),部分索引 `idx_deployment_job_status_triggered`(仅 DEPLOYING 行,超时扫描高效)。
+- **会话状态机**(`f6d226d`):`SessionService` 补 `markDeploying`(APPROVED→DEPLOYING,D-FSM-5)/`markDelivered`(DEPLOYING→DELIVERED)/`markFailed`(DEPLOYING→FAILED);`markReadyForApproval` 放宽接受 `FAILED`(D-FSM-7:FAILED 后走重编辑→重校验→重构建→重审批→新工单新流程)。
+- **autowareCompatibility 写入**(`cd04785`):`ApprovalService.buildManifest` 填固定占位值 `"autoware.universe 1.0-mvp"`,manifest schemaVersion 升 1.1。
+- **DeploymentJobEntity + Repository**(`5ee56fa`):`Persistable<UUID>` + `@PersistenceCreator` 模式(对齐 ApprovalEntity,isNew final 字段构造器不含 isNew 参数防误映射)。Repository 五方法:`findByMapPackageId`(幂等建单)/`findByIdForUpdate`(FOR UPDATE 行锁防回执并发)/`findDeployingJobsOlderThan`(超时扫描)/`findTopDeliveredByMapSessionIdOrderByCompletedAtDesc`(回滚源固化)。
+- **ReleaseAgentClient**(`7178602`):注入式 RestClient(Spring Boot 3.3.3.4 API),`triggerDeploy` 返回 boolean(fire-and-forget:失败返回 false 不抛异常,工单留 DEPLOYING 走超时兜底),traceId 透传(X-Trace-Id 头)。
+- **DeploymentService 状态机主服务**(`ad27358`+fix `e4ba11a`+fix `29f4b33`):四道门禁(包 READY + APPROVED 决议 + 会话 APPROVED + 唯一索引)→ 建单 + trigger。`processReceipt` 用 FOR UPDATE 锁行 + 幂等(已终结静默返回)。`scanTimeouts`(DEPLOYING 超 60s 判 FAILED/TIMEOUT,不反查 release-agent 倾向安全回滚)。三项预置裁决:R1 trigger 失败工单保持 CREATED 可幂等重试;R2 processReceipt 幂等静默不抛 `DEPLOYMENT_ALREADY_FINALIZED`;R3 工单 status 直接 DEPLOYING→FAILED 跳过 ROLLBACK_REQUESTED 瞬时中间态。Persistable 二次 save bug 修复:trigger 成功分支 `findById` 重载实体(isNew=false→UPDATE,避免撞主键)。
+- **DeploymentController + Scheduler**(`c24bd55`):三端点角色门禁(DEPLOYMENT_MANAGER 建单/DEPLOYMENT_MANAGER+SYSTEM_WORKER 查单/ROBOT_GATEWAY 回执);`DeploymentScheduler` `@Scheduled` 周期扫描(默认 30s,异常不传播防调度器禁用);`@EnableScheduling`。
+- **studio-api 端到端集成测试**(`29f4b33`):8 测试覆盖成功/回滚/超时/权限/幂等/门禁全路径,测试驱动发现并修复 Task 6 Persistable bug。
+- **release-agent 独立服务**(M3-B Task 9):Spring Boot 服务(端口 8081),与 studio-api 分进程/分容器运行。编排链:Ed25519 验签(`ManifestVerifier`,搬 `ManifestSigner.verify`,对 manifestJson UTF-8 字节)→ MinIO 拉取 osm 哈希校验(SHA256==manifest.lanelet2Sha256,`JsonNode` 读字段规避 POJO 反序列化漂移)→ 原子安装(`PackageInstaller`,版本化文件 + `current.osm` 原子替换,各版本常驻供回滚)→ 调网关(`FakeGatewayAdapter`,真实协议 TODO)→ 失败回滚 → 回传回执(`ReceiptReporter`,静态 ROBOT_GATEWAY token,fire-and-forget)。`DeploymentTriggerRequest` 回填 `osmObjectKey` 字段(哈希校验+安装需 osm 文件本体)。
+- **Compose 集成**:release-agent service(独立容器,引用 `HDMAP_SIGNING_PUBLIC_KEY` 与 studio-api 配对验签,挂载 `release-agent-maps` 卷持久化已安装地图);studio-api 补 `HDMAP_SIGNING_PRIVATE_KEY`/`HDMAP_SIGNING_PUBLIC_KEY` env 让端到端签名链贯通。
+
+### 测试结果
+
+- `mvn -f services/studio-api/pom.xml test` → studio-api 全量绿(M3-B 新增 DeploymentApiIntegrationTest 8 + DeploymentServiceTest 17 + DeploymentJobRepositoryTest 等单元测试,既有无回归)。
+- `mvn -f services/release-agent/pom.xml test` → **13 tests,0 failures,0 errors**(DeployService 编排 5 + PackageInstaller 4 + ManifestVerifier 4)。
+
+### M3-B 退出条件核对(spec 第 10 节)
+
+1. **成功加载可交付**:候选包经审批签名 → release-agent 验签 + 哈希校验通过 → 原子安装 → FakeGateway OK → 回传 SUCCESS → 工单 DELIVERED + 会话 DELIVERED + `current_stable_package_id` 指向候选包。✅(集成测试 `deploymentManagerDeploysAndGetsDelivered`)
+2. **失败自动回滚**:网关 LOAD_FAILED/TIMEOUT → release-agent 回滚安装 + 回传失败 → 工单 FAILED + `current_stable_package_id` 回滚到 previous(首次 NULL)→ 会话 FAILED。✅(集成测试 `loadFailureTriggersAutomaticRollback` + `timeoutJobIsMarkedFailed`)
+3. **可读回执**:回执 `result`(SUCCESS/LOAD_FAILED/TIMEOUT)+ `payload`(审计原文 reason)落 `receipt_payload`。✅
+4. **幂等**:重复回执静默返回(不抛 `DEPLOYMENT_ALREADY_FINALIZED`),矛盾回执不覆盖终态。✅(集成测试 `duplicateReceiptIsIdempotent`)
+5. **哈希链贯通到交付端**:release-agent 校验**实际 osm 文件**的 SHA256 == manifest.lanelet2Sha256(签名覆盖的哈希值),篡改文件或哈希不匹配 → LOAD_FAILED 不安装。✅(DeployServiceTest `deploy_rejectsWhenShaMismatch`)
+
+### 哈希链贯通(M3-B 关键正确性)
+
+蓝图不变量 1 的哈希链在 M3-B 延伸到交付端:`pointCloudSha256` → 草稿绑定资产 → `manifest.lanelet2Sha256`(被 Ed25519 签名覆盖)→ release-agent 拉取实际 osm 文件校验 SHA256 一致。任一环篡改:签名失败(验签拒绝)或文件掉包(哈希不匹配)均阻断发布并回滚。`DeploymentTriggerRequest` 回填 `osmObjectKey` 让 release-agent 能定位文件本体。
+
+### Deferred 项 / M3-B 之后待做
+
+1. **真实 ROS 1 / Autoware 加载协议**:`RobotGatewayAdapter` 当前用 `FakeGatewayAdapter` 占位。真实协议(mTLS 或签名校验、加载状态轮询/回执格式)未定义,需建适配器实现(蓝图:未定义协议建适配器 + TODO,不猜测协议)。
+2. **`STUDIO_API_RECEIPT_TOKEN` 签发**:release-agent 回传回执需 ROBOT_GATEWAY 角色 JWT,当前由运维外部签发注入。可提供 dev 脚本自动签发。
+3. **软链优化**:`PackageInstaller` 采用原子文件替换(非软链,Windows 可测);生产 Linux 可优化为软链(`current.osm` → 版本文件),减少拷贝。
+4. **签名密钥部署**:Compose 引用 `HDMAP_SIGNING_PRIVATE_KEY`/`HDMAP_SIGNING_PUBLIC_KEY` env,端到端演示需在 `.env` 提供配对密钥对(见 [docs/runbooks/signing-key-generation.md](runbooks/signing-key-generation.md))。
+5. **`autowareCompatibility` 真实值**:当前填固定占位 `"autoware.universe 1.0-mvp"`,真实目标版本需随 Autoware 版本管理。
+
+### 交接契约(M3 之后)
+
+- `deployment_job` 工单 + `map_session.status` 发布双线状态机是后续真实 ROS/Autoware 集成的固定入口。
+- `RobotGatewayAdapter` 接口是真实网关适配器的替换点(只需实现 `load(UUID deploymentJobId)` 返回 `LoadResult`)。
+- `DeploymentReceiptRequest`(deploymentJobId + result + payload)是机器人端回执回传的固定契约。
 
 ## 启动方式
 

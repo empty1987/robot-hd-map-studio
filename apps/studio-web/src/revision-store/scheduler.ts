@@ -30,6 +30,8 @@ export function createScheduler(): Scheduler {
 
 export const SAVE_THROTTLE_MS = 5000;
 export const LOCK_HEARTBEAT_INTERVAL_MS = 15_000;
+/** 锁冲突(lockState="conflict")时后台轮询重新取锁的间隔,与心跳续期同一量级。 */
+export const LOCK_CONFLICT_RETRY_INTERVAL_MS = 5000;
 
 const MAX_NETWORK_RETRY_DELAY_MS = 30_000;
 

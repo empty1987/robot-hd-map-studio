@@ -10,6 +10,7 @@ import { SceneCanvas } from "./scene-renderer/SceneCanvas.js";
 import { StatusBar } from "./scene-renderer/StatusBar.js";
 import { ToolBar } from "./editor-tools/ToolBar.js";
 import { FeatureInspectorPanel } from "./feature-inspector/FeatureInspectorPanel.js";
+import { ValidationPanel } from "./validation-panel/ValidationPanel.js";
 import { useEffectiveFeatures, useRevisionStore } from "./revision-store/useRevisionStore.js";
 import { describeLockStatus, describeSaveStatus } from "./revision-store/statusText.js";
 
@@ -84,6 +85,7 @@ function SessionContent({ session, sessionId, token }: SessionContentProps) {
           <>
             {canEdit ? <ToolBar /> : null}
             <SceneCanvas manifest={manifest} />
+            <ValidationPanel sessionId={sessionId} token={token} />
             {canEdit ? <FeatureInspectorPanel /> : null}
             <StatusBar waypointCount={waypointCount} channelCount={channelCount} dockCount={dockCount} facilityCount={facilityCount} zoneCount={zoneCount} />
           </>

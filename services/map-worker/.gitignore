@@ -1,0 +1,9 @@
+# Python 虚拟环境(本地环境,不进版本库)
+.venv/
+
+# Python 字节码缓存
+__pycache__/
+*.py[cod]
+
+# pytest 缓存
+.pytest_cache/

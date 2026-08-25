@@ -29,6 +29,7 @@ import {
 } from "./revisionReducers.js";
 import {
   createScheduler,
+  LOCK_CONFLICT_RETRY_INTERVAL_MS,
   LOCK_HEARTBEAT_INTERVAL_MS,
   networkRetryDelay,
   SAVE_THROTTLE_MS,
@@ -51,6 +52,7 @@ export type RevisionStore = RevisionState & RevisionStoreActions;
 // 之间存在,定时器句柄同理——它们不是需要触发重渲染的数据,不属于 Zustand state。
 const saveScheduler = createScheduler();
 const heartbeatScheduler = createScheduler();
+const conflictRetryScheduler = createScheduler();
 let client: ApiClient | null = null;
 let currentSessionId: string | null = null;
 let networkErrorAttempt = 0;
@@ -68,6 +70,75 @@ let networkErrorAttempt = 0;
 let generation = 0;
 
 export const useRevisionStore = create<RevisionStore>((set, get) => {
+  function scheduleConflictRetry() {
+    conflictRetryScheduler.schedule(() => {
+      void retryAcquireLock();
+    }, LOCK_CONFLICT_RETRY_INTERVAL_MS);
+  }
+
+  /**
+   * initialize() 与 retryAcquireLock() 共用的"取锁 → 世代校验 → 写锁状态 → 启动心跳 →
+   * 加载对象 → 世代校验 → 写对象状态"序列,连同取锁失败时 ApiClientError 分支的统一处理
+   * (写 withLockUnavailable + 安排冲突重试)一并收敛到这里,避免两处逐字重复。
+   *
+   * 两个调用方对"非 ApiClientError 的未知异常"处理方式不同(initialize() 需要继续向上
+   * 抛出给调用者;retryAcquireLock() 需要当成瞬时错误安排下一轮重试而不是让轮询停止)——
+   * 这是它们唯一的行为差异,因此该分支不在这里处理,直接 rethrow,由各自的 catch 决定
+   * 接下来做什么。
+   *
+   * 世代守卫语义与改造前逐点保持一致:每次 await 之后先检查 `generation === myGeneration`,
+   * 不相等就直接放弃(不写 state、不重新武装定时器)——两处调用方在世代过期时都是"什么也
+   * 不做",所以这里放弃时直接 return,不需要额外的哨兵值。
+   */
+  async function acquireLockAndLoadFeatures(
+    activeClient: ApiClient,
+    activeSessionId: string,
+    myGeneration: number,
+  ): Promise<void> {
+    try {
+      const lockResponse = await acquireOrRenewLock(activeClient, activeSessionId);
+      if (generation !== myGeneration) {
+        return;
+      }
+      set(withLockAcquired(get(), lockResponse));
+      scheduleHeartbeat();
+      const features = await listFeatures(activeClient, lockResponse.revisionId);
+      if (generation !== myGeneration) {
+        return;
+      }
+      set(withFeaturesLoaded(get(), features));
+    } catch (error) {
+      if (generation !== myGeneration) {
+        return;
+      }
+      if (error instanceof ApiClientError) {
+        set(withLockUnavailable(get(), describeApiError(error)));
+        scheduleConflictRetry();
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async function retryAcquireLock() {
+    const myGeneration = generation;
+    if (!client || !currentSessionId || get().lockState !== "conflict") {
+      return;
+    }
+    const activeClient = client;
+    const activeSessionId = currentSessionId;
+    try {
+      await acquireLockAndLoadFeatures(activeClient, activeSessionId, myGeneration);
+    } catch {
+      if (generation !== myGeneration) {
+        return;
+      }
+      // 非 ApiClientError 的未知异常:和 renewLock() 的瞬时错误处理一致,按原间隔重试
+      // 而不是让轮询永久停止。
+      scheduleConflictRetry();
+    }
+  }
+
   function scheduleHeartbeat() {
     heartbeatScheduler.schedule(() => {
       void renewLock();
@@ -110,6 +181,23 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
     saveScheduler.schedule(() => {
       void flush();
     }, delayMs);
+  }
+
+  /**
+   * 浏览器 `online` 事件回调:网络恢复时,如果自动保存正卡在退避等待中且确实有
+   * 待提交的操作,不必等下一个(可能长达数十秒的)指数退避间隔——取消已排队的
+   * 定时器并立即重试一次。saveStatus 不是 retrying/error,或没有待提交操作时
+   * 什么也不做,避免产生多余请求。
+   */
+  function handleOnline() {
+    const state = get();
+    if (
+      (state.saveStatus === "retrying" || state.saveStatus === "error") &&
+      selectSubmittableOperations(state).length > 0
+    ) {
+      saveScheduler.cancel();
+      void flush();
+    }
   }
 
   async function flush() {
@@ -254,29 +342,9 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       currentSessionId = sessionId;
       networkErrorAttempt = 0;
       set(withAcquiring(get()));
+      window.addEventListener("online", handleOnline);
 
-      try {
-        const lockResponse = await acquireOrRenewLock(client, sessionId);
-        if (generation !== myGeneration) {
-          return;
-        }
-        set(withLockAcquired(get(), lockResponse));
-        scheduleHeartbeat();
-        const features = await listFeatures(client, lockResponse.revisionId);
-        if (generation !== myGeneration) {
-          return;
-        }
-        set(withFeaturesLoaded(get(), features));
-      } catch (error) {
-        if (generation !== myGeneration) {
-          return;
-        }
-        if (error instanceof ApiClientError) {
-          set(withLockUnavailable(get(), describeApiError(error)));
-          return;
-        }
-        throw error;
-      }
+      await acquireLockAndLoadFeatures(client, sessionId, myGeneration);
     },
 
     teardown() {
@@ -285,6 +353,8 @@ export const useRevisionStore = create<RevisionStore>((set, get) => {
       generation += 1;
       saveScheduler.cancel();
       heartbeatScheduler.cancel();
+      conflictRetryScheduler.cancel();
+      window.removeEventListener("online", handleOnline);
       const state = get();
       if (client && state.revisionId && state.lockToken && state.lockState === "held") {
         // 卸载时释放锁是尽力而为的操作,失败(网络抖动等)不需要用户感知,也不能变成

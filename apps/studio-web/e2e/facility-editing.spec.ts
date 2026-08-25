@@ -25,7 +25,17 @@ test.describe("facility editing", () => {
     await expect(page.getByTestId("facility-form")).toBeVisible();
     await page.getByLabel("类型").selectOption("STOP_LINE");
     // riskLevel 默认 LOW,无需操作
+    // 断言实际提交给后端的 LineString 坐标数组只有 2 个点、不含双击手势产生的
+    // 残留重复坐标(同 CHANNEL 切片的 finalizeFacilityDraftPoints CRITICAL bug)。
+    const submitResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes("/feature-operations") && response.request().method() === "POST",
+    );
     await page.getByRole("button", { name: "确认创建" }).click();
+    const submitRequestBody = (await submitResponse).request().postDataJSON() as {
+      operations: { payload: { geometry?: { coordinates: unknown[] } } }[];
+    };
+    expect(submitRequestBody.operations[0]?.payload.geometry?.coordinates).toHaveLength(2);
 
     await expect(page.getByTestId("status-bar")).toContainText("设施:1");
     await expect(page.getByTestId("save-status")).toContainText("已保存", { timeout: 10_000 });
@@ -46,9 +56,9 @@ test.describe("facility editing", () => {
 
     await page.getByRole("button", { name: "创建设施线" }).click();
     const canvas = page.getByTestId("scene-canvas");
-    // dblclick 先派发两次 click 再派发 dblclick:第一次 click 追加点 A,第二次 click
-    // 在同一坐标被 finalizeFacilityDraftPoints 当作双击重复点丢弃,dblclick 再触发
-    // finish 去重后仅剩 1 个点,不足以构成合法折线(需 >=2)。
+    // 单独 dblclick(无前置 click):浏览器会先后触发 2 次 click 再触发 dblclick,
+    // 均落在同一坐标,finalizeFacilityDraftPoints 剥离全部末尾连续重复坐标后仅剩
+    // 1 个点,不足以构成合法折线(需 >=2)。
     await canvas.dblclick({ position: { x: 560, y: 308 } });
 
     await expect(page.getByRole("alert")).toContainText("设施至少需要 2 个落点");

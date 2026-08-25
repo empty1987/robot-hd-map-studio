@@ -14,13 +14,20 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Potree, PointColorType, type PointCloudOctree } from "@pnext/three-loader";
 import type { PointCloudManifest } from "@hdmap/contracts";
-import { computeFrontView, computeTopView, computeTrajectoryFocusView } from "./cameraControls.js";
+import {
+  computeAnchorFocusView,
+  computeFrontView,
+  computeTopView,
+  computeTrajectoryFocusView,
+} from "./cameraControls.js";
+import { useCameraCommandStore } from "./useCameraCommandStore.js";
 import { buildTrajectoryLine, trajectoryPositions } from "./TrajectoryLine.js";
 import { buildWaypointMarker } from "./WaypointMarker.js";
 import { buildChannelDraftPreview, buildChannelMarker } from "./ChannelMarker.js";
 import { buildFacilityDraftPreview, buildFacilityMarker } from "./FacilityMarker.js";
 import { buildZoneDraftPreview, buildZoneMarker } from "./ZoneMarker.js";
 import { buildDockMarker } from "./DockMarker.js";
+import { disposeGroupChildren } from "./disposeGroupChildren.js";
 import { rayFromClientPoint } from "./pickRay.js";
 import { loadStreamingOctree } from "../point-cloud-runtime/loadStreamingOctree.js";
 import { loadFlatPointCloud } from "../point-cloud-runtime/loadFlatPointCloud.js";
@@ -99,6 +106,8 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
   const pointCloudRef = useRef<PointCloudOctree | null>(null);
   /** manifest.rawPointsUri 存在时的整体加载路径,见 loadFlatPointCloud.ts。 */
   const flatPointCloudRef = useRef<Points | null>(null);
+  /** 把主 useEffect 闭包内的 applyView 暴露给订阅 cameraCommandStore 的 useEffect。 */
+  const applyViewRef = useRef<((view: View) => void) | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -242,6 +251,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       controls.target.set(view.target.x, view.target.y, view.target.z);
       controls.update();
     }
+    applyViewRef.current = applyView;
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Home") {
@@ -364,7 +374,29 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
       return null;
     }
 
+    // OrbitControls 左键拖拽旋转相机结束后,浏览器仍会派发一次原生 click(OrbitControls
+    // 不会 preventDefault/stopPropagation 阻止它)——如果不加区分,在多点绘制模式下拖拽
+    // 视角会被当成一次落点点击,插入误触顶点。用 mousedown→click 之间的像素位移判定:
+    // 位移超过阈值视为拖拽手势,不当作绘制点击处理。CLICK_DRAG_THRESHOLD_PX 取 5,是
+    // 常见浏览器/操作系统判定"点击 vs 拖拽"的经验阈值量级,足够容纳手抖但能拦住旋转。
+    const CLICK_DRAG_THRESHOLD_PX = 5;
+    let mouseDownPosition: { x: number; y: number } | null = null;
+    function handleMouseDown(event: MouseEvent) {
+      mouseDownPosition = { x: event.clientX, y: event.clientY };
+    }
+    renderer.domElement.addEventListener("mousedown", handleMouseDown);
+
     function handleClick(event: MouseEvent) {
+      const downPosition = mouseDownPosition;
+      mouseDownPosition = null;
+      if (downPosition) {
+        const dx = event.clientX - downPosition.x;
+        const dy = event.clientY - downPosition.y;
+        if (Math.hypot(dx, dy) > CLICK_DRAG_THRESHOLD_PX) {
+          return;
+        }
+      }
+
       const mode = useToolStore.getState().mode;
 
       if (mode === "create-waypoint") {
@@ -510,14 +542,24 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     window.addEventListener("resize", handleResize);
 
     return () => {
+      applyViewRef.current = null;
       disposed = true;
       cancelAnimationFrame(frameId);
       window.removeEventListener("resize", handleResize);
       window.removeEventListener("keydown", handleKeyDown);
+      renderer.domElement.removeEventListener("mousedown", handleMouseDown);
       renderer.domElement.removeEventListener("click", handleClick);
       renderer.domElement.removeEventListener("dblclick", handleDblClick);
       renderer.domElement.removeEventListener("wheel", limitZoomToPointCloudSurface);
       controls.dispose();
+      // marker/绘制中预览 group 的 children 由各自 useEffect 负责在下次重建前
+      // dispose,但组件卸载(manifest 切换或整个页面卸载)不会再触发那些
+      // useEffect 的下一轮渲染——这里补一次,否则最后一批 marker 的 GPU 资源
+      // 永久泄漏。
+      disposeGroupChildren(markerGroup);
+      disposeGroupChildren(channelDraftGroup);
+      disposeGroupChildren(facilityDraftGroup);
+      disposeGroupChildren(zoneDraftGroup);
       // 整体加载模式的 geometry/material 是本组件自己 new 出来的(不像流式八叉树
       // 由 @pnext/three-loader 内部管理),不主动 dispose 会在切换 manifest 时
       // 泄漏 GPU 显存。
@@ -550,6 +592,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!group) {
       return;
     }
+    disposeGroupChildren(group);
     group.clear();
     for (const feature of features) {
       if (feature.featureType === "WAYPOINT") {
@@ -566,6 +609,32 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     }
   }, [features, selectedFeatureId]);
 
+  // 相机聚焦命令:validation-panel 点击问题项 → focusOn → 这里消费。
+  // applyView 是主 useEffect 闭包内的函数,通过 applyViewRef 跨 effect 传递。
+  // 瞬切(无飞行动画):直接设 camera.position/controls.target,OrbitControls
+  // damping 提供轻微平滑(M2-4 设计决策 D3)。
+  const focusTarget = useCameraCommandStore((state) => state.focusTarget);
+  const clearFocusTarget = useCameraCommandStore((state) => state.clear);
+  useEffect(() => {
+    if (!focusTarget) {
+      return;
+    }
+    const applyView = applyViewRef.current;
+    if (!applyView) {
+      return;
+    }
+    const view = computeAnchorFocusView(focusTarget.anchor);
+    applyView(view);
+    // 调试钩子(仿 __zoomDebug):供 Playwright e2e 断言相机确实飞到锚点。
+    (window as unknown as { __cameraFocusTarget?: unknown }).__cameraFocusTarget =
+      focusTarget.anchor;
+    // featureId 非空时复用 toolStore 的高亮机制(选中对象 → marker 重建换色)
+    if (focusTarget.featureId) {
+      useToolStore.getState().selectFeature(focusTarget.featureId);
+    }
+    clearFocusTarget();
+  }, [focusTarget, clearFocusTarget]);
+
   // 绘制中的 CHANNEL 预览用独立的 group(channelDraftGroupRef,见上方主 useEffect
   // 新增的场景搭建代码),不混进 markerGroup——markerGroup 只承载"已确认对象",
   // 每次因为 features 变化被 group.clear() 重建;绘制中预览的生命周期由
@@ -575,6 +644,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!group) {
       return;
     }
+    disposeGroupChildren(group);
     group.clear();
     if (channelDraftPoints && channelDraftPoints.length > 0) {
       group.add(buildChannelDraftPreview(channelDraftPoints));
@@ -588,6 +658,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!group) {
       return;
     }
+    disposeGroupChildren(group);
     group.clear();
     if (facilityDraftPoints && facilityDraftPoints.length > 0) {
       group.add(buildFacilityDraftPreview(facilityDraftPoints));
@@ -601,6 +672,7 @@ export function SceneCanvas({ manifest }: SceneCanvasProps) {
     if (!group) {
       return;
     }
+    disposeGroupChildren(group);
     group.clear();
     if (zoneDraftPoints && zoneDraftPoints.length > 0) {
       group.add(buildZoneDraftPreview(zoneDraftPoints));

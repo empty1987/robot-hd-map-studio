@@ -54,14 +54,30 @@ export type PendingDraft =
   | PendingZoneDraft;
 
 /**
- * 双击结束绘制时,浏览器会先派发两次 click 再派发 dblclick——第二次 click 已经
- * 把双击手势本身的落点追加进了累计数组,这个点不代表用户的真实绘制意图,需要
- * 丢弃。丢弃后点数 < 2 视为"没有画出合法的折线"。纯函数,不依赖 store 状态,
- * 独立可测(见 M1-3B 设计规格"数据流"一节)。
+ * 双击手势本身会派发两次 click(浏览器行为:两次 down-up 各触发一次 click,detail
+ * 分别为 1/2,再触发一次 dblclick),不是原先假设的一次——因此双击收尾在末尾至少
+ * 留下 2 个坐标相同的重复点(若双击前一个点已经手动单击过同一位置,则会累积 3 个)。
+ * 用"持续剥离末尾连续重复坐标"取代"只砍最后一个",才能把这些重复点全部去掉而不
+ * 残留退化的零长度线段。丢弃后点数 < 2 视为"没有画出合法的折线"。纯函数,不依赖
+ * store 状态,独立可测。
  */
+function stripTrailingDuplicatePoints(points: GroundPosition[]): GroundPosition[] {
+  const result = [...points];
+  while (result.length >= 2) {
+    const last = result[result.length - 1]!;
+    const prev = result[result.length - 2]!;
+    if (last.x === prev.x && last.y === prev.y && last.z === prev.z) {
+      result.pop();
+    } else {
+      break;
+    }
+  }
+  return result;
+}
+
 export function finalizeChannelDraftPoints(points: GroundPosition[]): GroundPosition[] | null {
-  const withoutDuplicateClick = points.slice(0, -1);
-  return withoutDuplicateClick.length >= 2 ? withoutDuplicateClick : null;
+  const withoutDuplicateClicks = stripTrailingDuplicatePoints(points);
+  return withoutDuplicateClicks.length >= 2 ? withoutDuplicateClicks : null;
 }
 
 interface ToolStoreState {

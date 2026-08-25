@@ -23,23 +23,39 @@ export interface GroundPosition {
 
 /**
  * 双击结束绘制去重 + Polygon 闭合:
- * 1. 丢弃最后一个双击手势重复点(points.slice(0, -1))
+ * 1. 双击手势本身会派发两次 click(浏览器行为:两次 down-up 各触发一次 click,再触发
+ *    一次 dblclick),不是"只多一次"——持续剥离末尾连续重复坐标,而非只砍最后一个,
+ *    否则会在闭合环中间残留一条退化的零长度边。
  * 2. 若首尾不重合,追加首点闭合(满足后端 Polygon 外环首尾坐标相同)
  * 3. 闭合后点数 ≥ 4 返回(用户至少 3 个不同顶点 + 闭合点),否则 null
  *
  * 纯函数,不依赖 store 状态,独立可测。与 finalizeFacilityDraftPoints 同构但多闭合步骤,
  * 按 Global Constraint 9 不抽取通用 finalize,保持既有切片稳定。
  */
+function stripTrailingDuplicatePoints(points: GroundPosition[]): GroundPosition[] {
+  const result = [...points];
+  while (result.length >= 2) {
+    const last = result[result.length - 1]!;
+    const prev = result[result.length - 2]!;
+    if (last.x === prev.x && last.y === prev.y && last.z === prev.z) {
+      result.pop();
+    } else {
+      break;
+    }
+  }
+  return result;
+}
+
 export function finalizeZoneDraftPoints(points: GroundPosition[]): GroundPosition[] | null {
-  const withoutDuplicateClick = points.slice(0, -1);
-  if (withoutDuplicateClick.length === 0) {
+  const withoutDuplicateClicks = stripTrailingDuplicatePoints(points);
+  if (withoutDuplicateClicks.length === 0) {
     return null;
   }
   // 首尾不重合则追加首点闭合
-  const first = withoutDuplicateClick[0]!;
-  const last = withoutDuplicateClick[withoutDuplicateClick.length - 1]!;
+  const first = withoutDuplicateClicks[0]!;
+  const last = withoutDuplicateClicks[withoutDuplicateClicks.length - 1]!;
   const isClosed = first.x === last.x && first.y === last.y && first.z === last.z;
-  const ring = isClosed ? withoutDuplicateClick : [...withoutDuplicateClick, first];
+  const ring = isClosed ? withoutDuplicateClicks : [...withoutDuplicateClicks, first];
   return ring.length >= 4 ? ring : null;
 }
 

@@ -6,7 +6,11 @@ import type {
   SubmitOperationsResponse,
 } from "@hdmap/contracts";
 import { ApiClientError } from "../api-client/errors.js";
-import { LOCK_HEARTBEAT_INTERVAL_MS, networkRetryDelay } from "./scheduler.js";
+import {
+  LOCK_CONFLICT_RETRY_INTERVAL_MS,
+  LOCK_HEARTBEAT_INTERVAL_MS,
+  networkRetryDelay,
+} from "./scheduler.js";
 
 const acquireOrRenewLock = vi.fn();
 const releaseLock = vi.fn();
@@ -92,6 +96,185 @@ describe("useRevisionStore", () => {
 
     expect(useRevisionStore.getState().lockState).toBe("conflict");
     expect(listFeatures).not.toHaveBeenCalled();
+  });
+
+  it("automatically retries acquiring the lock while conflict, and succeeds once the other window releases it", async () => {
+    acquireOrRenewLock
+      .mockRejectedValueOnce(
+        new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+      )
+      .mockResolvedValueOnce(lockResponse);
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    expect(useRevisionStore.getState().lockState).toBe("conflict");
+    expect(acquireOrRenewLock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCK_CONFLICT_RETRY_INTERVAL_MS);
+    });
+    expect(useRevisionStore.getState().lockState).toBe("conflict");
+    expect(acquireOrRenewLock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCK_CONFLICT_RETRY_INTERVAL_MS);
+    });
+    expect(useRevisionStore.getState().lockState).toBe("held");
+    expect(useRevisionStore.getState().revisionId).toBe("rev-1");
+    expect(acquireOrRenewLock).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops polling for the lock after teardown()", async () => {
+    acquireOrRenewLock.mockRejectedValue(
+      new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+    );
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    expect(useRevisionStore.getState().lockState).toBe("conflict");
+
+    act(() => {
+      useRevisionStore.getState().teardown();
+    });
+    acquireOrRenewLock.mockClear();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCK_CONFLICT_RETRY_INTERVAL_MS * 3);
+    });
+    expect(acquireOrRenewLock).not.toHaveBeenCalled();
+  });
+
+  it("discards a stale in-flight conflict retry after teardown() + re-initialize() for a different session", async () => {
+    acquireOrRenewLock.mockRejectedValueOnce(
+      new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+    );
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-old", "token-old");
+    });
+    expect(useRevisionStore.getState().lockState).toBe("conflict");
+
+    // 轮询请求卡住未 resolve。
+    let resolveRetry!: (value: AcquireLockResponse) => void;
+    const retryPromise = new Promise<AcquireLockResponse>((resolve) => {
+      resolveRetry = resolve;
+    });
+    acquireOrRenewLock.mockReturnValueOnce(retryPromise);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCK_CONFLICT_RETRY_INTERVAL_MS);
+    });
+
+    // 旧请求还没返回,调用方就已经 teardown() 并为一个不同的 session 重新 initialize()。
+    act(() => {
+      useRevisionStore.getState().teardown();
+    });
+    acquireOrRenewLock.mockRejectedValueOnce(
+      new ApiClientError({ code: "LOCK_CONFLICT", message: "占用", status: 409, traceId: null }),
+    );
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-new", "token-new");
+    });
+    expect(useRevisionStore.getState().revisionId).toBeNull();
+
+    // 旧的轮询请求终于 resolve——不应该覆盖新会话的 conflict 状态,也不应该重新武装轮询。
+    await act(async () => {
+      resolveRetry(lockResponse);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(useRevisionStore.getState().revisionId).toBeNull();
+    expect(useRevisionStore.getState().lockState).toBe("conflict");
+  });
+
+  it("retries immediately on the browser online event instead of waiting for the next backoff interval", async () => {
+    acquireOrRenewLock.mockResolvedValue(lockResponse);
+    submitFeatureOperations
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          code: "NETWORK_ERROR",
+          message: "网络连接失败",
+          status: null,
+          traceId: null,
+        }),
+      )
+      .mockResolvedValueOnce({ version: 1, appliedCount: 1 });
+
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000); // 首次提交失败,进入 retrying 状态并排队退避重试
+    });
+    expect(useRevisionStore.getState().saveStatus).toBe("retrying");
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(1);
+
+    // 网络恢复:触发 online 事件,不等下一个(远长于 5000ms 的)指数退避间隔。
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+    });
+
+    expect(submitFeatureOperations).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(useRevisionStore.getState().pendingOperations).toEqual([]));
+    expect(useRevisionStore.getState().version).toBe(1);
+  });
+
+  it("ignores the online event when there is nothing pending to submit", async () => {
+    acquireOrRenewLock.mockResolvedValue(lockResponse);
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    expect(useRevisionStore.getState().saveStatus).toBe("idle");
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+    });
+
+    expect(submitFeatureOperations).not.toHaveBeenCalled();
+  });
+
+  it("does not react to the online event after teardown()", async () => {
+    acquireOrRenewLock.mockResolvedValue(lockResponse);
+    submitFeatureOperations.mockRejectedValue(
+      new ApiClientError({
+        code: "NETWORK_ERROR",
+        message: "网络连接失败",
+        status: null,
+        traceId: null,
+      }),
+    );
+    await act(async () => {
+      await useRevisionStore.getState().initialize("session-1", "token-1");
+    });
+    act(() => {
+      useRevisionStore.getState().enqueueOperation(createOp("op-1"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(useRevisionStore.getState().saveStatus).toBe("retrying");
+
+    act(() => {
+      useRevisionStore.getState().teardown();
+    });
+    submitFeatureOperations.mockClear();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+    });
+    expect(submitFeatureOperations).not.toHaveBeenCalled();
   });
 
   it("enqueueOperation schedules a flush that submits after the throttle delay", async () => {

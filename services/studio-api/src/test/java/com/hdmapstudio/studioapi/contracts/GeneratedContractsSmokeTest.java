@@ -4,10 +4,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hdmapstudio.studioapi.contracts.AcquireLockResponse;
 import com.hdmapstudio.studioapi.contracts.EditOperationInput;
+import com.hdmapstudio.studioapi.contracts.ErrorCode;
 import com.hdmapstudio.studioapi.contracts.FeatureRelation;
+import com.hdmapstudio.studioapi.contracts.MapPackage;
 import com.hdmapstudio.studioapi.contracts.MapRevision;
 import com.hdmapstudio.studioapi.contracts.SemanticFeature;
+import com.hdmapstudio.studioapi.contracts.ValidationIssue;
+import com.hdmapstudio.studioapi.contracts.ValidationIssueAnchor;
+import com.hdmapstudio.studioapi.contracts.ValidationRun;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class GeneratedContractsSmokeTest {
@@ -112,5 +120,57 @@ class GeneratedContractsSmokeTest {
 
         assertThat(manifest.getBoundingBox()).hasSize(6);
         assertThat(manifest.getPotree().getOctreeUri()).contains("octree.bin");
+    }
+
+    @Test
+    void validationSchemasAreGenerated() {
+        // M2-1:ValidationRun/ValidationIssue/ValidationIssueAnchor 三个 schema
+        // 必须由 openapi-generator 生成为顶层具名类(而非内联散落),
+        // status/severity 两个内联枚举生成为内部枚举(StatusEnum/SeverityEnum)。
+        ValidationRun run = new ValidationRun();
+        run.setStatus(ValidationRun.StatusEnum.RUNNING);
+        run.setRuleSetVersion("2026.1");
+        assertThat(run.getStatus()).isEqualTo(ValidationRun.StatusEnum.RUNNING);
+
+        ValidationIssueAnchor anchor = new ValidationIssueAnchor();
+        anchor.setX(1.0);
+        anchor.setY(2.0);
+        anchor.setZ(3.0);
+
+        ValidationIssue issue = new ValidationIssue();
+        issue.setCode("TOPO-201");
+        issue.setSeverity(ValidationIssue.SeverityEnum.BLOCKING);
+        issue.setAnchor(anchor);
+        assertThat(issue.getAnchor().getZ()).isEqualTo(3.0);
+
+        // 四个新错误码可用:VALIDATION_RUN_NOT_FOUND / VALIDATION_NOT_PASSED /
+        // BUILD_FAILED / SNAPSHOT_NOT_FOUND —— 校验模块与构建模块的门禁错误。
+        assertThat(ErrorCode.VALIDATION_RUN_NOT_FOUND).isNotNull();
+        assertThat(ErrorCode.VALIDATION_NOT_PASSED).isNotNull();
+        assertThat(ErrorCode.BUILD_FAILED).isNotNull();
+        assertThat(ErrorCode.SNAPSHOT_NOT_FOUND).isNotNull();
+    }
+
+    @Test
+    void mapPackageModelCompilesAndRoundTrips() {
+        // M2-6:MapPackage/MapPackageIssue schema 必须由 openapi-generator 生成为顶层具名类,
+        // status 内联枚举生成为内部枚举(StatusEnum{READY, FAILED})。
+        var pkg = new MapPackage();
+        pkg.setId(UUID.randomUUID());
+        pkg.setValidationRunId(UUID.randomUUID());
+        pkg.setRevisionId(UUID.randomUUID());
+        pkg.setStatus(MapPackage.StatusEnum.READY);
+        pkg.setOsmObjectKey("s3://lanelet2/run-1/snap-1.osm");
+        pkg.setLanelet2Sha256("a".repeat(64));
+        pkg.setPointCloudSha256("b".repeat(64));
+        pkg.setRuleSetVersion("2026.1");
+        pkg.setIssues(List.of());
+        pkg.setCreatedAt(OffsetDateTime.now());
+
+        assertThat(pkg.getStatus()).isEqualTo(MapPackage.StatusEnum.READY);
+        assertThat(pkg.getIssues()).isEmpty();
+        // MAP_PACKAGE_NOT_FOUND 是 PackageModule 门禁错误码,与 ValidationModule
+        // 的 VALIDATION_* 错误码同一枚举,验证其已生成。
+        assertThat(ErrorCode.MAP_PACKAGE_NOT_FOUND).isNotNull();
     }
 }

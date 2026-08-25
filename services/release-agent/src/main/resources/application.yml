@@ -1,0 +1,39 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: release-agent
+
+# release-agent 配置(M3-B Task 9)
+hdmap:
+  # Ed25519 验签公钥(X.509 base64),与 studio-api 的 HDMAP_SIGNING_PUBLIC_KEY 同源。
+  # release-agent 只持公钥,无私钥。
+  signing:
+    public-key: ${HDMAP_SIGNING_PUBLIC_KEY:}
+  # 原子安装目录:各版本 .osm 常驻,current.osm 原子替换指向当前稳定版
+  release:
+    install-dir: ${HDMAP_RELEASE_INSTALL_DIR:/var/maps}
+  gateway:
+    # fake=占位适配器(真实 ROS 1/Autoware 协议未定义);TODO M3-B+ 接入真实实现
+    adapter: ${HDMAP_GATEWAY_ADAPTER:fake}
+    fake:
+      result: ${HDMAP_GATEWAY_FAKE_RESULT:OK}
+  # studio-api 回传配置:base-url + ROBOT_GATEWAY 静态令牌(外部预签发注入)
+  studio-api:
+    base-url: ${STUDIO_API_BASE_URL:http://studio-api:8080}
+    timeout-ms: ${STUDIO_API_TIMEOUT_MS:10000}
+    receipt-token: ${STUDIO_API_RECEIPT_TOKEN:}
+
+# MinIO:复用 studio-api 配置风格,拉取 .osm 构建产物
+minio:
+  endpoint: ${MINIO_ENDPOINT:http://minio:9000}
+  access-key: ${MINIO_ROOT_USER:hdmap_minio}
+  secret-key: ${MINIO_ROOT_PASSWORD:hdmap_minio_dev_password}
+  bucket: ${MINIO_BUCKET:hdmap-point-cloud}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

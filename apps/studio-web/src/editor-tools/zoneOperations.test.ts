@@ -13,23 +13,20 @@ describe("zoneOperations", () => {
     expect(values).toEqual(["NO_GO_ZONE", "SPEED_ZONE", "SLOW_ZONE", "GEOFENCE"]);
   });
 
-  it("finalizeZoneDraftPoints 去双击重复点后自动闭合(首尾重合),点数≥4 返回", () => {
-    // 用户点了 3 个不同顶点,双击产生第 4 个重复点
+  it("finalizeZoneDraftPoints 剥离末尾全部重复点后自动闭合(首尾重合),点数≥4 返回(真实事件流:click(p1) click(p2) click(p3) dblclick(p3),dblclick 本身触发 2 次 click)", () => {
     const p1: GroundPosition = { x: 0, y: 0, z: 0 };
     const p2: GroundPosition = { x: 3, y: 0, z: 0 };
     const p3: GroundPosition = { x: 3, y: 3, z: 0 };
-    const p4: GroundPosition = { x: 3, y: 3, z: 0 }; // 双击重复点
-    const result = finalizeZoneDraftPoints([p1, p2, p3, p4]);
-    // 去掉末尾双击重复点 → [p1,p2,p3],首尾不重合 → 追加 p1 闭合 → [p1,p2,p3,p1] 共 4 点
+    const result = finalizeZoneDraftPoints([p1, p2, p3, p3, p3]);
+    // 剥离末尾连续重复点 → [p1,p2,p3],首尾不重合 → 追加 p1 闭合 → [p1,p2,p3,p1] 共 4 点
     expect(result).toEqual([p1, p2, p3, p1]);
   });
 
-  it("finalizeZoneDraftPoints 点数不足(<3 不同顶点)返回 null", () => {
+  it("finalizeZoneDraftPoints 点数不足(<3 不同顶点)返回 null(真实事件流:click(p1) click(p2) dblclick(p2))", () => {
     const p1: GroundPosition = { x: 0, y: 0, z: 0 };
     const p2: GroundPosition = { x: 3, y: 0, z: 0 };
-    const p3: GroundPosition = { x: 3, y: 0, z: 0 }; // 双击重复点
-    // 去双击重复点 → [p1,p2],首尾不重合 → 追加 p1 → [p1,p2,p1] 共 3 点 < 4 → null
-    expect(finalizeZoneDraftPoints([p1, p2, p3])).toBeNull();
+    // 剥离末尾连续重复点 → [p1,p2],首尾不重合 → 追加 p1 → [p1,p2,p1] 共 3 点 < 4 → null
+    expect(finalizeZoneDraftPoints([p1, p2, p2, p2])).toBeNull();
   });
 
   it("buildCreateZoneOperation 构造 Polygon 外环 + properties", () => {

@@ -1,6 +1,7 @@
 import { Box3, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import {
+  computeAnchorFocusView,
   computeFrontView,
   computeResetView,
   computeTopView,
@@ -74,5 +75,31 @@ describe("computeTrajectoryFocusView", () => {
     ]);
 
     expect(view?.up.toArray()).toEqual([0, 1, 0]);
+  });
+});
+
+describe("computeAnchorFocusView", () => {
+  it("以锚点为目标,相机退到合理距离(不贴在目标点上)", () => {
+    const view = computeAnchorFocusView({ x: 5, y: 6, z: 7 });
+
+    // target 即锚点本身
+    expect(view.target.toArray()).toEqual([5, 6, 7]);
+  });
+
+  it("使用默认 up(0,1,0),与复位/轨迹聚焦视角一致", () => {
+    const view = computeAnchorFocusView({ x: 0, y: 0, z: 0 });
+
+    expect(view.up.toArray()).toEqual([0, 1, 0]);
+  });
+
+  it("相机位置不在锚点上(有后退距离,非 NaN)", () => {
+    const view = computeAnchorFocusView({ x: 1, y: 2, z: 3 });
+
+    expect(Number.isNaN(view.position.x)).toBe(false);
+    expect(Number.isNaN(view.position.y)).toBe(false);
+    expect(Number.isNaN(view.position.z)).toBe(false);
+    // 相机不应贴在目标点:position 与 target 有距离
+    const dist = view.position.distanceTo(view.target);
+    expect(dist).toBeGreaterThan(0);
   });
 });

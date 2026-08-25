@@ -18,8 +18,9 @@ describe("describeLockStatus", () => {
     expect(describeLockStatus("held", "2026-08-15T00:00:30Z", nowMs)).toContain("0s");
   });
 
-  it("shows a read-only message for conflict", () => {
+  it("shows a read-only message for conflict that indicates the background retry is in progress", () => {
     expect(describeLockStatus("conflict", null, 0)).toContain("只读");
+    expect(describeLockStatus("conflict", null, 0)).toContain("等待锁释放");
   });
 
   it("shows an unsaved-changes message for lost", () => {

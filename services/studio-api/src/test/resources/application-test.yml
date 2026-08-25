@@ -1,0 +1,8 @@
+# 测试专用配置(M3-A Task 2)。
+#
+# 这对 Ed25519 密钥只用于测试,可以入库 —— 它只签测试数据,与生产密钥完全隔离。
+hdmap:
+  signing:
+    private-key: MC4CAQAwBQYDK2VwBCIEIEheuxBwG/VgEAn7snDHlV+82+pvh0BR5VhubtSSPXNj
+    public-key: MCowBQYDK2VwAyEAjtzua6cfuz1OEXHarB9i242RZYqGePHD2YAhR/bvwgQ=
+    key-id: test

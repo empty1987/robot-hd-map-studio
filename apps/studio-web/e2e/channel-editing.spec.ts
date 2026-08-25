@@ -24,7 +24,19 @@ test.describe("channel editing", () => {
 
     await expect(page.getByTestId("channel-form")).toBeVisible();
     await page.getByLabel("方向").selectOption("FORWARD");
+    // 断言实际提交给后端的 LineString 坐标数组只有 2 个点、不含双击手势产生的
+    // 残留重复坐标——回归 finalizeChannelDraftPoints 曾经的 CRITICAL bug(只丢弃
+    // 数组最后一个点,而 dblclick 本身会触发 2 次 click,导致末尾残留重复坐标、
+    // 提交出一段零长度线段)。
+    const submitResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes("/feature-operations") && response.request().method() === "POST",
+    );
     await page.getByRole("button", { name: "确认创建" }).click();
+    const submitRequestBody = (await submitResponse).request().postDataJSON() as {
+      operations: { payload: { geometry?: { coordinates: unknown[] } } }[];
+    };
+    expect(submitRequestBody.operations[0]?.payload.geometry?.coordinates).toHaveLength(2);
 
     await expect(page.getByTestId("status-bar")).toContainText("通道:1");
     await expect(page.getByTestId("save-status")).toContainText("已保存", { timeout: 10_000 });
@@ -45,8 +57,9 @@ test.describe("channel editing", () => {
 
     await page.getByRole("button", { name: "创建通道" }).click();
     const canvas = page.getByTestId("scene-canvas");
-    // 单次点击后立刻双击:第二次 click 会被 finalizeChannelDraftPoints 当作双击
-    // 手势的重复点丢弃,剩 0 个点,不足以构成合法折线。
+    // 单独 dblclick(无前置 click):浏览器会先后触发 2 次 click 再触发 dblclick,
+    // 均落在同一坐标,finalizeChannelDraftPoints 剥离全部末尾连续重复坐标后剩 1
+    // 个点,不足以构成合法折线(需 >=2)。
     await canvas.dblclick({ position: { x: 560, y: 308 } });
 
     await expect(page.getByRole("alert")).toContainText("通道至少需要 2 个落点");
