@@ -10,7 +10,7 @@
 
 - **release-agent**:新建 Spring Boot 3 + Java 21 独立服务(`services/release-agent/`),无状态执行器——验签、安装、调机器人网关、返回结果。
 - **GatewayModule**(studio-api 内):`deployment_job` 表(V7 迁移)、工单状态机、`POST /deployment-jobs` 建单、`GET /deployment-jobs/{id}` 查状态、`POST /gateway/deployment-receipts` 接收回执(幂等)。
-- **会话状态机**:新增 `APPROVED → DEPLOYING` 与 `DEPLOYING → DEPLOYED` / `DEPLOYING → ROLLED_BACK` 推进点。
+- **会话状态机**:新增 `APPROVED → DEPLOYING` 与 `DEPLOYING → DELIVERED` / `DEPLOYING → ROLLBACK_REQUESTED → FAILED` 推进点(枚举对齐蓝图原始命名)。
 - **RobotGatewayAdapter** 接口 + **FakeGatewayAdapter** 实现(可注入成功/加载失败/超时三种回执)。
 - **自动回滚**:路径级原子切换(模拟),`deployment_job` 记录 `previous_stable_package_id`,失败时软链指回。
 - **manifest 字段扩展**:`autowareCompatibility` 字段 + `schemaVersion` 升至 `"1.1"`。
@@ -31,7 +31,7 @@
 | Web 不直连机器人或 ROS 1 计算图 | 机器人交互全在 release-agent 侧;studio-api 只经 HTTP 与 release-agent 通信 |
 | 哈希链可追溯 | release-agent 验签后校验实际安装文件哈希 == manifest 声明 |
 | 发布工单绑定唯一 MapPackage + 唯一回滚源 | `deployment_job` 唯一索引约束 |
-| 系统故障不持久半条记录 | release-agent 安装失败回滚;studio-api 超时判 ROLLED_BACK |
+| 系统故障不持久半条记录 | release-agent 安装失败回滚;studio-api 超时判 FAILED(经 ROLLBACK_REQUESTED 中间态) |
 | 测试密钥可入库 | release-agent 测试用 M3-A 已有的测试公钥 |
 
 ## 2. 现状与缺口
@@ -67,17 +67,18 @@
 
 ```sql
 -- deployment_job:一次发布工单。绑定唯一 MapPackage + 唯一回滚源。
--- 状态机:CREATED → DEPLOYING → {DEPLOYED | ROLLED_BACK}
---   CREATED:   工单已创建,尚未触发 release-agent
---   DEPLOYING:  已 trigger release-agent,等待回执或超时
---   DEPLOYED:   release-agent 返回成功,候选包成为新稳定包
---   ROLLED_BACK:加载失败/超时,已恢复上一稳定包
+-- 状态机(对齐蓝图枚举):CREATED → DEPLOYING → {DELIVERED | ROLLBACK_REQUESTED → FAILED}
+--   CREATED:            工单已创建,尚未触发 release-agent
+--   DEPLOYING:           已 trigger release-agent,等待回执或超时
+--   DELIVERED:           release-agent 返回成功,候选包成为新稳定包(成功终态)
+--   ROLLBACK_REQUESTED:  加载失败/超时,回滚进行中(软链恢复中,中间态)
+--   FAILED:              回滚完成,已恢复上一稳定包(失败终态)
 CREATE TABLE deployment_job (
     id UUID PRIMARY KEY,
     map_package_id UUID NOT NULL REFERENCES map_package (id),
     map_session_id UUID NOT NULL REFERENCES map_session (id),         -- 冗余存,推进会话状态用
-    status TEXT NOT NULL,                                              -- CREATED/DEPLOYING/DEPLOYED/ROLLED_BACK
-    previous_stable_package_id UUID REFERENCES map_package (id),       -- 回滚源;首次发布为 NULL
+    status TEXT NOT NULL,                                              -- CREATED/DEPLOYING/DELIVERED/ROLLBACK_REQUESTED/FAILED
+    previous_stable_package_id UUID REFERENCES map_package (id),       -- 回滚源;首次发布为 NULL(无稳定包可恢复)
     current_stable_package_id UUID REFERENCES map_package (id),        -- 成功后指向候选;回滚后指回 previous
     result TEXT,                                                       -- SUCCESS/LOAD_FAILED/TIMEOUT/ROLLBACK_PERFORMED
     receipt_payload TEXT,                                              -- 回执原文(JSON),幂等与审计用
@@ -86,11 +87,16 @@ CREATE TABLE deployment_job (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- 蓝图:发布工单绑定唯一 MapPackage。一个候选包最多一条工单。
     CONSTRAINT uk_deployment_job_map_package UNIQUE (map_package_id),
-    -- 唯一回滚源语义:previous/current 二者同时非 NULL 仅在 DEPLOYED 态
+    -- current 指针与状态一致性:
+    --   DELIVERED          → current = 候选(= map_package_id)
+    --   CREATED/DEPLOYING  → current 为 NULL(尚未确定)
+    --   ROLLBACK_REQUESTED → current 为 NULL(正在恢复,临时态)
+    --   FAILED             → current = previous(已恢复上一稳定包;首次发布 previous 为 NULL 则 current 亦 NULL)
     CONSTRAINT chk_deployment_job_stable_packages CHECK (
-        (status IN ('DEPLOYED') AND current_stable_package_id IS NOT NULL)
-        OR (status IN ('CREATED','DEPLOYING') AND current_stable_package_id IS NULL)
-        OR (status = 'ROLLED_BACK' AND current_stable_package_id = previous_stable_package_id)
+        (status = 'DELIVERED' AND current_stable_package_id = map_package_id)
+        OR (status IN ('CREATED','DEPLOYING','ROLLBACK_REQUESTED') AND current_stable_package_id IS NULL)
+        OR (status = 'FAILED' AND (current_stable_package_id = previous_stable_package_id
+                                   OR (previous_stable_package_id IS NULL AND current_stable_package_id IS NULL)))
     )
 );
 
@@ -103,7 +109,7 @@ CREATE INDEX idx_deployment_job_status_triggered ON deployment_job (status, trig
 
 1. **一包一工单**:`uk_deployment_job_map_package` 唯一约束保证。重复建单返回既有工单(幂等)。
 2. **唯一回滚源**:`previous_stable_package_id` 在工单创建时固化为"当前稳定包",永不改变(即使后续被别的工单覆盖)。
-3. **current 指针一致性**:CHECK 约束保证状态与指针一致——DEPLOYED 时 current=候选,ROLLED_BACK 时 current=previous。
+3. **current 指针一致性**:CHECK 约束保证状态与指针一致——DELIVERED 时 current=候选(map_package_id),FAILED 时 current=previous(首次发布 previous 为 NULL 则 current 亦 NULL),ROLLBACK_REQUESTED 中间态 current 暂为 NULL。
 4. **回执原文落库**:`receipt_payload` 存原始 JSON,审计可追溯,幂等判断依据。
 5. **时间戳**:`triggered_at`(建单时)、`completed_at`(终结时)。
 
@@ -142,16 +148,18 @@ MapPackageManifest:
 |---|---|---|---|
 | DEPLOY-1 | `DeploymentService.createJob` | (无)→ CREATED | (不变,会话仍 APPROVED) |
 | DEPLOY-2 | `DeploymentService.triggerDeploy`(trigger release-agent 成功) | CREATED → DEPLOYING | APPROVED → DEPLOYING |
-| DEPLOY-3 | 收到 SUCCESS 回执 | DEPLOYING → DEPLOYED | DEPLOYING → DEPLOYED |
-| DEPLOY-4 | 收到失败回执 / 超时判定 | DEPLOYING → ROLLED_BACK | DEPLOYING → ROLLED_BACK |
+| DEPLOY-3 | 收到 SUCCESS 回执 | DEPLOYING → DELIVERED | DEPLOYING → DELIVERED |
+| DEPLOY-4 | 收到失败回执 / 超时判定 | DEPLOYING → ROLLBACK_REQUESTED → FAILED | DEPLOYING → ROLLBACK_REQUESTED → FAILED |
+
+DEPLOY-4 是两步:先进 ROLLBACK_REQUESTED(回滚进行中),回滚动作完成后进 FAILED(失败终态)。回滚动作在 release-agent 侧完成(软链恢复),studio-api 收到回执或超时判定后,两步转移在单事务内完成(ROLLBACK_REQUESTED 是逻辑中间态,持久化为 FAILED 时不残留 ROLLBACK_REQUESTED)。
 
 `createJob`(DEPLOY-1)与 `triggerDeploy`(DEPLOY-2)在同一 HTTP 请求内顺序执行(5.1 行为步骤 5-6),但对外的"建单"与"触发"语义分离:建单是幂等点(唯一约束),触发是状态推进点。
 
 ### 4.2 D-FSM 约束(M3-B 扩展)
 
 - **D-FSM-5**:会话推进到 DEPLOYING 由 `DeploymentService.triggerDeploy` 调 `SessionService.markDeploying` 完成(非 release-agent 直写会话),与 M3-A D-FSM-4 同模式:跨模块会话写入仅经 `SessionService` 命名方法,且工单推进( CREATED→DEPLOYING )与 会话推进( APPROVED→DEPLOYING )在同一事务。
-- **D-FSM-6**:回滚是**安装层面 + 工单层面**的,不是会话层面的。会话状态单调推进(APPROVED→DEPLOYING→DEPLOYED 或 ROLLED_BACK),一旦进 DEPLOYING 不退回 APPROVED。会话状态记录"发布流程走到哪",不记录"当前机器人装的是哪个包"——后者由 `current_stable_package_id` 指针表达。这与 M3-A D-FSM-3(拒绝不回退会话)一致。
-- **D-FSM-7**:发布失败(会话 ROLLED_BACK)后,要重新发布需走**新流程**:重新编辑 → 重新校验 → 重新构建 → 重新审批(产生新 `map_package` + 新 approval)→ 新建 deployment_job。会话从 ROLLED_BACK 重新进入编辑链路:`SessionService.markReadyForApproval` 放宽接受 ROLLED_BACK(类似 M3-A 放宽 `markEditingStarted` 接受 READY_FOR_APPROVAL),使 ROLLED_BACK 会话能重新校验/构建。注意:这不意味着 ROLLED_BACK → APPROVED 的直接转移,而是 ROLLED_BACK → EDITING(重新走 validate/build/approve)。
+- **D-FSM-6**:回滚是**安装层面 + 工单层面**的,不是会话层面的。会话状态单调推进(APPROVED→DEPLOYING→DELIVERED 或 ROLLBACK_REQUESTED→FAILED),一旦进 DEPLOYING 不退回 APPROVED。会话状态记录"发布流程走到哪",不记录"当前机器人装的是哪个包"——后者由 `current_stable_package_id` 指针表达。这与 M3-A D-FSM-3(拒绝不回退会话)一致。
+- **D-FSM-7**:发布失败(会话 FAILED)后,要重新发布需走**新流程**:重新编辑 → 重新校验 → 重新构建 → 重新审批(产生新 `map_package` + 新 approval)→ 新建 deployment_job。会话从 FAILED 重新进入编辑链路:`SessionService.markReadyForApproval` 放宽接受 `FAILED`(类似 M3-A 放宽 `markEditingStarted` 接受 READY_FOR_APPROVAL),使 FAILED 会话能重新校验/构建。注意:这不意味着 FAILED → APPROVED 的直接转移,而是 FAILED → EDITING(重新走 validate/build/approve)。
 
 ## 5. API 契约
 
@@ -163,7 +171,7 @@ MapPackageManifest:
   1. 校验 map_package 存在且 status=READY
   2. 校验存在 APPROVED 生效决议(`map_approval` 生效行,带签名)
   3. 校验会话状态 = APPROVED(D-FSM-6 前置)
-  4. 固化 `previous_stable_package_id`(查询当前稳定包:最近的 DEPLOYED 工单的 `current_stable_package_id`,若无则 NULL)
+  4. 固化 `previous_stable_package_id`(查询当前稳定包:最近的 DELIVERED 工单的 `current_stable_package_id`,若无则 NULL)
   5. 插入 deployment_job(CREATED),唯一约束保证幂等
   6. trigger release-agent(HTTP),成功后推进 工单 DEPLOYING + 会话 DEPLOYING(D-FSM-2,同事务)
 - **响应**:`DeploymentJob` DTO(id, status, mapPackageId, previousStablePackageId, triggeredAt, ...)
@@ -185,9 +193,9 @@ MapPackageManifest:
   }
   ```
 - **行为**:
-  1. 幂等:若工单已终结(DEPLOYED/ROLLED_BACK),返回现有状态(不重复处理)
-  2. SUCCESS → 工单 DEPLOYED + current_stable_package_id = 候选包 + 会话 DEPLOYED(DEPLOY-3)
-  3. LOAD_FAILED/TIMEOUT → 工单 ROLLED_BACK + current 指回 previous + 会话 ROLLED_BACK(DEPLOY-4)
+  1. 幂等:若工单已终结(DELIVERED/FAILED),返回现有状态(不重复处理)
+  2. SUCCESS → 工单 DELIVERED + current_stable_package_id = 候选包 + 会话 DELIVERED(DEPLOY-3)
+  3. LOAD_FAILED/TIMEOUT → 工单 ROLLBACK_REQUESTED→FAILED + current 指回 previous + 会话 ROLLBACK_REQUESTED→FAILED(DEPLOY-4)
 - **幂等键**:`deploymentJobId` + 工单状态(已终结则跳过)
 
 ### 5.4 新增 ErrorCode
@@ -196,7 +204,7 @@ MapPackageManifest:
 |---|---|---|
 | `DEPLOYMENT_NOT_ALLOWED` | 409 | 包非 READY / 无 APPROVED 决议 / 会话非 APPROVED |
 | `DEPLOYMENT_JOB_NOT_FOUND` | 404 | 工单不存在 |
-| `DEPLOYMENT_ALREADY_FINALIZED` | 409 | 工单已终结,重复回执/重复 trigger |
+| `DEPLOYMENT_ALREADY_FINALIZED` | 409 | 工单已终结(DELIVERED/FAILED),重复回执/重复 trigger |
 
 ## 6. release-agent 服务
 
@@ -269,14 +277,14 @@ public class FakeGatewayAdapter implements RobotGatewayAdapter {
 ### 7.2 并发处理
 
 - **建单并发**:`uk_deployment_job_map_package` 唯一索引。并发建单第二个撞索引 → catch `DataIntegrityViolationException` → 重查返回既有工单(转幂等,与 M3-A ApprovalService 同模式)。
-- **回执并发**:工单已终结(DEPLOYED/ROLLED_BACK)时重复回执 → 幂等返回现有状态。终结判定在事务内 `SELECT ... FOR UPDATE` 工单行后检查 status。
+- **回执并发**:工单已终结(DELIVERED/FAILED)时重复回执 → 幂等返回现有状态。终结判定在事务内 `SELECT ... FOR UPDATE` 工单行后检查 status。
 - **trigger 并发**:工单 CREATED → DEPLOYING 的推进在 `SELECT ... FOR UPDATE` 后,保证只 trigger 一次 release-agent。
 
 ### 7.3 超时兜底
 
 - `ScheduledTask` 定期扫 `idx_deployment_job_status_triggered`(DEPLOYING 工单)。
-- `now() - triggered_at > 超时阈值(默认 60s,可配)` → 判 ROLLED_BACK + current 指回 previous + 会话 ROLLED_BACK + `result=TIMEOUT`。
-- 不反查 release-agent(它可能崩溃),倾向安全回滚。release-agent 事后若回传成功回执 → 工单已 ROLLED_BACK,幂等跳过(幂等键:工单已终结)。
+- `now() - triggered_at > 超时阈值(默认 60s,可配)` → 判 ROLLBACK_REQUESTED→FAILED + current 指回 previous + 会话 ROLLBACK_REQUESTED→FAILED + `result=TIMEOUT`。
+- 不反查 release-agent(它可能崩溃),倾向安全回滚。release-agent 事后若回传成功回执 → 工单已 FAILED,幂等跳过(幂等键:工单已终结)。
 
 ## 8. 模块结构
 
@@ -294,9 +302,9 @@ studio-api/src/main/java/com/hdmapstudio/studioapi/deployment/
 
 ### 8.2 studio-api 会话状态机补齐
 
-- `SessionService`:新增 `markDeploying` / `markDeployed` / `markRolledBack`,同 M3-A `markReadyForApproval` 模式(仅当前置状态匹配才推进)。
-- `markReadyForApproval` 放宽接受 `ROLLED_BACK`(D-FSM-7,允许重新发布)。
-- `SessionStatus` 契约新增 `DEPLOYING` / `DEPLOYED` / `ROLLED_BACK` 枚举值。
+- `SessionService`:新增 `markDeploying` / `markDelivered` / `markFailed`(对应会话 DEPLOYING/DELIVERED/FAILED),同 M3-A `markReadyForApproval` 模式(仅当前置状态匹配才推进)。ROLLBACK_REQUESTED 是 DEPLOY-4 内的瞬时中间态,在会话侧不单独持久化(工单侧亦最终落 FAILED),故不新增 `markRollbackRequested`。
+- `markReadyForApproval` 放宽接受 `FAILED`(D-FSM-7,允许重新发布)。
+- `SessionStatus` 契约枚举蓝图已含 `DEPLOYING`/`DELIVERED`/`FAILED`/`ROLLBACK_REQUESTED`(M0 起定义),无需新增——M3-B 仅实现这些已有值的转移逻辑。
 
 ## 9. 测试矩阵
 
@@ -320,18 +328,18 @@ studio-api/src/main/java/com/hdmapstudio/studioapi/deployment/
 | 无 APPROVED 决议 → DEPLOYMENT_NOT_ALLOWED | 门禁 |
 | 会话非 APPROVED → DEPLOYMENT_NOT_ALLOWED | 门禁 |
 | 重复建单(同 mapPackageId)→ 返回既有工单 | 幂等 |
-| 成功回执 → 工单 DEPLOYED + 会话 DEPLOYED | 状态推进 |
-| 失败回执 → 工单 ROLLED_BACK + current 指回 previous | 回滚 |
+| 成功回执 → 工单 DELIVERED + 会话 DELIVERED | 状态推进 |
+| 失败回执 → 工单 ROLLBACK_REQUESTED→FAILED + current 指回 previous | 回滚 |
 | 重复回执(已终结)→ 幂等返回 | 回执幂等 |
-| 超时判定 → ROLLED_BACK | 超时兜底 |
+| 超时判定 → ROLLBACK_REQUESTED→FAILED | 超时兜底 |
 
 ### 9.3 studio-api 端到端集成测试
 
 | 用例 | 覆盖 |
 |---|---|
-| DEPLOYMENT_MANAGER 建单 → release-agent(MockBean)成功 → DEPLOYED 端到端 | 全链路 |
-| 注入加载失败 → 自动回滚 → ROLLED_BACK + 回执 | 回滚演练(蓝图验收剧本) |
-| 注入超时 → 超时判定 ROLLED_BACK | 超时兜底 |
+| DEPLOYMENT_MANAGER 建单 → release-agent(MockBean)成功 → DELIVERED 端到端 | 全链路 |
+| 注入加载失败 → 自动回滚 → FAILED + 回执 | 回滚演练(蓝图验收剧本) |
+| 注入超时 → 超时判定 FAILED | 超时兜底 |
 | MAP_EDITOR 建单 → 403 | 权限 |
 | 无令牌 → 401 | 权限 |
 | ROBOT_GATEWAY 回执端点鉴权 | 回执角色 |
@@ -339,14 +347,14 @@ studio-api/src/main/java/com/hdmapstudio/studioapi/deployment/
 ### 9.4 V7 迁移 + 状态机测试
 
 - FlywayMigrationTest:deployment_job 表存在 + CHECK 约束。
-- SessionStateMachineTest:三个新推进点幂等性 + ROLLED_BACK 可重新 markReadyForApproval。
+- SessionStateMachineTest:三个新推进点(markDeploying/markDelivered/markFailed)幂等性 + FAILED 可重新 markReadyForApproval(D-FSM-7)。
 
 ## 10. 退出条件(M3-B 验收)
 
 1. `services/release-agent/` 独立服务存在、独立容器启动、独立 `mvn test` 绿。
-2. `deployment_job` 工单状态机端到端:CREATED → DEPLOYING → DEPLOYED(成功路径)。
-3. 蓝图验收剧本"故意失败后的自动回滚演练"通过:加载失败 → 自动回滚 → ROLLED_BACK + 可读回执(回执原文落 `receipt_payload`)。
-4. 超时兜底:DEPLOYING 工单超时未回执 → ROLLED_BACK。
+2. `deployment_job` 工单状态机端到端:CREATED → DEPLOYING → DELIVERED(成功路径)。
+3. 蓝图验收剧本"故意失败后的自动回滚演练"通过:加载失败 → 自动回滚 → FAILED + 可读回执(回执原文落 `receipt_payload`)。
+4. 超时兜底:DEPLOYING 工单超时未回执 → FAILED(经 ROLLBACK_REQUESTED)。
 5. release-agent 验签失败(篡改 signature/哈希链)→ 不安装,返回 LOAD_FAILED。
 6. 哈希链贯通:release-agent 校验实际 `.osm` SHA256 == manifest.lanelet2Sha256。
 7. manifest schemaVersion 1.1 + `autowareCompatibility` 字段在签名范围内。
